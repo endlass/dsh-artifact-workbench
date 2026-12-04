@@ -25,7 +25,7 @@ Artifact Workbench 是一个 [DSH（DeepSeek Harness）](https://github.com/deep
 
 - 自动跟随：Agent 或外部程序改写文件后，文档 tab 自动刷新并按 sha → shape id+name → 文本 → 几何的顺序修复批注锚点，修不回来的标为「待重新锚定」而不是静默删除。
 - 发送给 DSH：把未解决批注（页码、形状引用、文本摘录、文件 SHA）整理成指令插入输入框，确认后发送。
-- 外部程序兜底：PPTX/PDF 可「在 LibreOffice 中打开」，`.drawio`/`.mmd` 可「在 draw.io 中打开」；外部改动走同一套 revision/冲突机制。
+- 外部程序兜底：PPTX/PDF 可「在本地应用中编辑」（默认用系统默认应用，PowerPoint / WPS / LibreOffice 都行），`.drawio`/`.mmd` 可「在 draw.io 中打开」；外部改动走同一套 revision/冲突机制。
 - 安全边界：写操作（批注、编辑、撤销、源码保存）只允许落在当前会话 workspace 内；workspace 外文件只读。
 
 ## 系统要求
@@ -75,7 +75,7 @@ npm run check && npm run test:smoke   # 可选：先自检
 | python-pptx | 必需（随 DSH 运行时） | PPTX inventory / 编辑 op | DSH runtime python |
 | **draw.io Desktop** | 打开 `.drawio`/`.mmd` 时必需 | 页图导出（内嵌编辑器本身离线可用） | `/Applications/draw.io.app`、`/usr/bin/drawio`、`/snap/bin/drawio`、Windows 默认安装位置 |
 | **Chrome / Chromium** | 打开 `.html` 时必需 | H5 → PDF 快照（页数/缩略图） | `/Applications/Google Chrome.app`、`Chromium`、`Edge`、`google-chrome`、`chromium`、Windows 默认安装位置 |
-| LibreOffice.app | 可选 | 「在 LibreOffice 中编辑」外部编辑 | `/Applications/LibreOffice.app`、Linux `libreoffice`/`soffice`、Windows 默认安装位置 |
+| 本地应用（PowerPoint / WPS / LibreOffice 任一） | 可选 | 「在本地应用中编辑」精修；默认交给系统默认应用 | 系统默认打开方式；可用 `editor` 配置固定到某个 app |
 | `lark-cli` | 可选 | 飞书文档/评论（P5 早期通道） | `~/.npm-global/bin`、`~/.local/bin`、`/usr/local/bin`、`/opt/homebrew/bin` |
 
 路径可以在**配置文件**或**环境变量**里显式指定（环境变量优先）。DSH 桌面 GUI 不继承 shell 环境变量，桌面用户建议用配置文件。
@@ -90,6 +90,7 @@ npm run check && npm run test:smoke   # 可选：先自检
 {
   "chrome": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "drawio": "/Applications/draw.io.app/Contents/MacOS/draw.io",
+  "editor": "/Applications/Microsoft PowerPoint.app",
   "libreoffice": "/Applications/LibreOffice.app",
   "larkCli": "/opt/homebrew/bin/lark-cli",
   "python": "/path/to/python3",
@@ -111,7 +112,8 @@ npm run check && npm run test:smoke   # 可选：先自检
 | `ARTIFACT_WORKBENCH_CHROME` | 自动探测 | H5 快照用 Chrome/Chromium |
 | `ARTIFACT_WORKBENCH_DRAWIO` | 自动探测 | draw.io Desktop CLI（页图导出） |
 | `ARTIFACT_WORKBENCH_DRAWIO_APP` | 同 `ARTIFACT_WORKBENCH_DRAWIO` | draw.io 应用路径（「在 draw.io 中打开」） |
-| `ARTIFACT_WORKBENCH_LIBREOFFICE` | 自动探测 | LibreOffice 应用路径（「在 LibreOffice 中打开」） |
+| `ARTIFACT_WORKBENCH_EDITOR` | 未设置 | 「在本地应用中编辑」固定使用的 app 路径（PowerPoint / WPS / LibreOffice 均可）；不设则用系统默认应用 |
+| `ARTIFACT_WORKBENCH_LIBREOFFICE` | 自动探测 | LibreOffice 路径（仅在没有系统默认打开方式时兜底） |
 | `ARTIFACT_WORKBENCH_LARK_CLI` | 自动探测 | `lark-cli` 路径 |
 | `ARTIFACT_WORKBENCH_FEISHU_ACCOUNTS` | `https://accounts.feishu.cn` | 飞书 OAuth 账号端点（测试用） |
 | `ARTIFACT_WORKBENCH_FEISHU_OPEN` | `https://open.feishu.cn` | 飞书 Open API 端点（测试用） |
@@ -138,7 +140,7 @@ npm run check && npm run test:smoke   # 可选：先自检
 - **本地优先**：插件不做遥测、无后台网络请求。唯一的出站请求是用户主动启用的飞书集成（OAuth + Open API）。
 - **写边界**：所有写操作要求交付物 `realpath` 位于当前会话 workspace 内（symlink 逃逸会被拒绝）；workspace 外只读。
 - **路由鉴权**：Host 路由挂在 DSH 既有 connection server 上，沿用 DSH 的 owner-browser 鉴权，并额外校验 session 存活。
-- **外部程序**：LibreOffice / draw.io / Chrome / lark-cli 以 argv 数组启动（不经 shell 拼接），文件路径只作为数据传入。
+- **外部程序**：系统默认打开方式（`open` / `explorer.exe` / `xdg-open`）、配置的 app、draw.io、Chrome、lark-cli 均以 argv 数组启动（不经 shell 拼接），文件路径只作为数据传入。
 - **H5 隔离**：报告 HTML 在 `sandbox="allow-scripts"`（无 `allow-same-origin`）的 iframe 中运行，脚本读不到 DSH cookie/localStorage/父页面；静态资源按「HTML 及其引用资源」白名单提供，token 1 小时过期，隐藏目录/侧车/符号链接不可读。
 - **飞书凭据**：App Secret 与 user token 以 `0600` 保存在插件存储目录，不返回客户端、不落日志。
 - **drawio 编辑器**：`editor/` 是随插件分发的可信第三方代码（draw.io webapp），云端集成已裁剪、完全离线；它不受 sandbox 限制，审查 `editor/` 变更应与审查 `index.js`/`client.js` 同等对待。
@@ -151,7 +153,7 @@ npm run check && npm run test:smoke   # 可选：先自检
 2. 点交付卡/文件链接 → 右侧栏「Artifact Workbench」。
 3. 「批注」→ 点页面元素或拖拽框选落批注；底部抽屉管理线程/解决/筛选。
 4. 「发送给 DSH」把未解决批注插入输入框，确认发送；Agent 改写后画布自动刷新。
-5. 「编辑」→ 双击文本原位编辑，或选中形状拖拽/缩放/inspector 改属性；自动保存默认开启（1500ms 空闲），⌘/Ctrl+S 手动保存；需要原生交互时「在 LibreOffice 中编辑」。
+5. 「编辑」→ 双击文本原位编辑，或选中形状拖拽/缩放/inspector 改属性；自动保存默认开启（1500ms 空闲），⌘/Ctrl+S 手动保存；需要原生交互时「在本地应用中编辑」（默认交给系统默认应用，也就是你平时用的 PowerPoint / WPS）。
 6. 打开 `.drawio` 直接进入内嵌编辑器（可离线拖拽连线），选中节点后可在右侧面板写节点批注。
 7. 飞书：配置 `lark-cli` 或 OAuth 应用后，可在右侧栏只读浏览 docx/wiki、管理评论。
 
@@ -163,7 +165,7 @@ npm run check && npm run test:smoke   # 可选：先自检
 - H5 为只读批注，不改源文件；只服务本地引用资源，外链/CDN 资源不会自动放行。
 - `.drawio` 最多 30 页参与页图管线（内嵌编辑器本身不限页）；节点批注按 mxCell id 锚定，节点被删后标为 orphan。
 - Mermaid 源码保存不做语法预校验，渲染失败会回滚源文件；只保留最近 5 份备份。
-- 外部原生编辑需要本机安装 LibreOffice / draw.io；非 macOS 平台尚未实机验证。
+- 外部原生编辑走系统默认应用（需本机装 PowerPoint / WPS / LibreOffice 之一）；`editor` 配置固定的 app 不存在时会明确报错。draw.io 只用于图表。Windows 已实机验证，Linux 未验证。
 - 飞书集成仅支持 docx/wiki；需要自备应用或本机 `lark-cli` 授权。
 - 不接管 `.xlsx`（Excel 只预览场景未实现）。
 - 包内只带西文度量兼容字体（Carlito/Caladea）；中文靠系统与 Office 字体匹配，缺字只告警不失败。LibreOffice 与 PowerPoint 仍存在版式差异。

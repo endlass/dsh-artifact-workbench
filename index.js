@@ -16,6 +16,7 @@
  */
 
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { access, copyFile, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -90,8 +91,8 @@ function nativeAppCandidates(kind) {
   ].filter(Boolean);
 }
 
-async function resolveNativeApp(kind) {
-  for (const candidate of nativeAppCandidates(kind)) {
+async function firstExisting(candidates) {
+  for (const candidate of candidates) {
     try {
       await access(candidate);
       return candidate;
@@ -100,6 +101,52 @@ async function resolveNativeApp(kind) {
     }
   }
   return null;
+}
+
+/** `editor` config / ARTIFACT_WORKBENCH_EDITOR: any local app the user picks. */
+function configuredEditor() {
+  const value = configuredPath('editor', 'ARTIFACT_WORKBENCH_EDITOR');
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+/**
+ * OS command that hands a file to its default application. Decks are fine-tuned
+ * in whatever the user actually runs — PowerPoint, WPS or LibreOffice — so the
+ * per-user handler is the primary path; known installs are only a fallback for
+ * systems without a desktop opener.
+ */
+function systemOpener() {
+  if (process.platform === 'darwin') {
+    return { command: 'open', args: [], label: 'the default application' };
+  }
+  if (process.platform === 'win32') {
+    return { command: 'explorer.exe', args: [], label: 'the default application' };
+  }
+  const xdgOpen = ['/usr/bin/xdg-open', '/usr/local/bin/xdg-open', '/bin/xdg-open'].find((path) =>
+    existsSync(path),
+  );
+  return xdgOpen ? { command: xdgOpen, args: [], label: 'the default application' } : null;
+}
+
+/**
+ * What should open an artifact outside the workbench.
+ * Order: explicit `editor` → OS default handler → a known LibreOffice install.
+ * Drawings always go to draw.io, because a generic handler may not edit them.
+ */
+async function resolveNativeOpen(kind) {
+  if (kind === 'drawio') {
+    const appPath = await firstExisting(nativeAppCandidates('drawio'));
+    return appPath ? { appPath, label: 'draw.io' } : {};
+  }
+  const editor = configuredEditor();
+  if (editor) {
+    const appPath = await firstExisting([editor]);
+    return appPath ? { appPath, label: basename(editor) } : { configuredMissing: editor };
+  }
+  const opener = systemOpener();
+  if (opener) return { opener, label: opener.label };
+  const appPath = await firstExisting(nativeAppCandidates('libreoffice'));
+  return appPath ? { appPath, label: 'LibreOffice' } : {};
 }
 
 const nativeOpenAt = new Map();
@@ -247,19 +294,24 @@ async function openNative(meta) {
     throw userError('external editing is only allowed inside the session workspace', 403, 'outside-workspace');
   }
   const isDiagram = /\.(drawio|mmd|mermaid)$/i.test(meta.absolutePath);
-  const kind = isDiagram ? 'drawio' : 'libreoffice';
-  const appName = isDiagram ? 'draw.io' : 'LibreOffice';
-  const envHint = isDiagram
-    ? 'ARTIFACT_WORKBENCH_DRAWIO_APP (or ARTIFACT_WORKBENCH_DRAWIO)'
-    : 'ARTIFACT_WORKBENCH_LIBREOFFICE';
-  const appPath = await resolveNativeApp(kind);
-  if (!appPath) {
+  const resolved = await resolveNativeOpen(isDiagram ? 'drawio' : 'document');
+  if (resolved.configuredMissing) {
     throw userError(
-      `${appName} was not found; install it or set ${envHint} to the app/binary path`,
+      `the configured editor was not found: ${resolved.configuredMissing}; update ARTIFACT_WORKBENCH_EDITOR or the "editor" config entry`,
       500,
       'native-app-missing',
     );
   }
+  if (!resolved.appPath && !resolved.opener) {
+    throw userError(
+      isDiagram
+        ? 'draw.io was not found; install it or set ARTIFACT_WORKBENCH_DRAWIO_APP (or ARTIFACT_WORKBENCH_DRAWIO) to the app/binary path'
+        : 'no local application was found to open this file; set ARTIFACT_WORKBENCH_EDITOR (or the "editor" config entry) to an app path',
+      500,
+      'native-app-missing',
+    );
+  }
+  const appName = resolved.label;
   const previous = nativeOpenAt.get(meta.absolutePath) || 0;
   if (Date.now() - previous < 3000) {
     throw userError('the artifact was just opened externally', 429, 'rate-limited');
@@ -270,10 +322,14 @@ async function openNative(meta) {
   }
   // macOS app bundles are launched through LaunchServices; on Linux/Windows the
   // resolved binary is spawned directly with the file as its only argument.
-  const child =
-    process.platform === 'darwin' && appPath.endsWith('.app')
-      ? spawn('open', ['-a', appPath, meta.absolutePath], { detached: true, stdio: 'ignore' })
-      : spawn(appPath, [meta.absolutePath], { detached: true, stdio: 'ignore' });
+  const child = resolved.opener
+    ? spawn(resolved.opener.command, [...resolved.opener.args, meta.absolutePath], {
+        detached: true,
+        stdio: 'ignore',
+      })
+    : process.platform === 'darwin' && resolved.appPath.endsWith('.app')
+      ? spawn('open', ['-a', resolved.appPath, meta.absolutePath], { detached: true, stdio: 'ignore' })
+      : spawn(resolved.appPath, [meta.absolutePath], { detached: true, stdio: 'ignore' });
   child.on('error', (error) => {
     void log(`open-native spawn failed: ${errorText(error)}`);
   });

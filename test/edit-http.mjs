@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { copyFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { apply } from '../index.js';
@@ -74,11 +74,35 @@ try {
   const native = await call('POST', '/open-native', { sessionId, path: deckPath });
   assert.equal(native.status, 200);
   assert.equal(native.body.dryRun, true);
-  assert.equal(native.body.app, 'LibreOffice');
+  // Decks open in the OS default application; LibreOffice is only the fallback
+  // on hosts without a desktop opener.
+  assert.ok(
+    ['the default application', 'LibreOffice'].includes(native.body.app),
+    `unexpected opener: ${native.body.app}`,
+  );
   const nativeAgain = await call('POST', '/open-native', { sessionId, path: deckPath });
   assert.equal(nativeAgain.status, 429, 'open-native is rate limited');
   delete process.env.ARTIFACT_WORKBENCH_OPEN_DRY_RUN;
   console.log('[ok] POST /open-native dry-run + rate limit');
+
+  // A pinned `editor` wins over the OS default handler, and a pinned path that
+  // no longer exists fails loudly instead of opening something else.
+  const pinnedDeck = join(workspace, 'deck-pinned.pptx');
+  await copyFile(deckPath, pinnedDeck);
+  process.env.ARTIFACT_WORKBENCH_OPEN_DRY_RUN = '1';
+  process.env.ARTIFACT_WORKBENCH_EDITOR = process.execPath;
+  const pinned = await call('POST', '/open-native', { sessionId, path: pinnedDeck });
+  assert.equal(pinned.status, 200);
+  assert.equal(pinned.body.app, basename(process.execPath));
+  const missingDeck = join(workspace, 'deck-missing.pptx');
+  await copyFile(deckPath, missingDeck);
+  process.env.ARTIFACT_WORKBENCH_EDITOR = join(workspace, 'not-an-app');
+  const missingEditor = await call('POST', '/open-native', { sessionId, path: missingDeck });
+  assert.equal(missingEditor.status, 500);
+  assert.equal(missingEditor.body.code, 'native-app-missing');
+  delete process.env.ARTIFACT_WORKBENCH_EDITOR;
+  delete process.env.ARTIFACT_WORKBENCH_OPEN_DRY_RUN;
+  console.log('[ok] POST /open-native honours a pinned editor, rejects a missing one');
 
   const edited = await call('POST', '/edit', {
     sessionId,

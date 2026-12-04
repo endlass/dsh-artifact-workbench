@@ -2,6 +2,16 @@
 
 ## Unreleased — 2026-12-04
 
+**Fine-tuning opens the user's own app.** "Open in LibreOffice" is now
+"Edit in a local app": PPTX/PDF go to the OS default handler (`open` /
+`explorer.exe` / `xdg-open`), so a deck opens in PowerPoint or WPS — whichever
+the user actually edits with — and LibreOffice only remains as the fallback when
+the host has no desktop opener. `editor` (config.json) or
+`ARTIFACT_WORKBENCH_EDITOR` pins a specific app; a configured path that no longer
+exists fails with an explicit message instead of silently opening something
+else. Diagrams still resolve draw.io explicitly. The `.drawio` and revision/
+conflict behaviour is unchanged.
+
 **Font supply without a LibreOffice installation.** The Kit bundles no fonts, so
 the metric-compatible families that a LibreOffice install used to provide are
 now shipped in `fonts/` (8 TTF, ≈2.9 MB: Carlito for Calibri, Caladea for

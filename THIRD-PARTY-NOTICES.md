@@ -181,7 +181,7 @@ programs or peer runtimes:
 | --- | --- | --- |
 | DSH LibreOffice Kit (`@deepseek-ai/libreoffice-kit`, ships with DSH) | PPTX/PDF page rendering | MPL-2.0 |
 | python-pptx (DSH runtime Python) | PPTX inventory/editing | MIT |
-| LibreOffice desktop app | "Open in LibreOffice" external editing | MPL-2.0 and others |
+| A local office app — Microsoft PowerPoint / WPS Office / LibreOffice, whichever the OS opens decks with | "Edit in a local app" external editing | proprietary (PowerPoint, WPS) or MPL-2.0 (LibreOffice) |
 | draw.io Desktop | `.drawio`/`.mmd` page-image export | Apache-2.0 |
 | Google Chrome / Chromium | HTML → PDF snapshot | BSD-3-Clause and others |
 | Feishu `lark-cli` (optional) | Feishu document/comment integration | Apache-2.0 |

@@ -29,7 +29,7 @@ Cross-cutting features:
 
 - **Follow changes**: when the agent or an external app rewrites the file, the tab reloads and repairs annotation anchors (sha → shape id+name → text → geometry). Anchors that cannot be repaired are marked "needs re-anchor" instead of being deleted.
 - **Send to DSH**: unresolved annotations (page, shape reference, text excerpt, file SHA) are assembled into a prompt in the composer for confirmation.
-- **Native fallback**: "Open in LibreOffice" for PPTX/PDF and "Open in draw.io" for diagrams; external changes go through the same revision/conflict path.
+- **Native fallback**: "Edit in a local app" for PPTX/PDF (the OS default handler, so PowerPoint, WPS or LibreOffice), and "Open in draw.io" for diagrams; external changes go through the same revision/conflict path.
 - **Write boundary**: write operations (annotations, edits, undo, source saves) are only allowed inside the current session workspace; artifacts outside it are read-only.
 
 ## Requirements
@@ -82,7 +82,7 @@ untouched.
 | python-pptx | required (DSH runtime) | PPTX inventory / edit ops | DSH runtime python |
 | **draw.io Desktop** | required to open `.drawio`/`.mmd` | page image export (the embedded editor itself is offline) | `/Applications/draw.io.app`, `/usr/bin/drawio`, `/snap/bin/drawio`, Windows defaults |
 | **Chrome / Chromium** | required to open `.html` | H5 → PDF snapshot (page count/thumbnails) | Chrome/Chromium/Edge app bundles, `google-chrome`, `chromium`, Windows defaults |
-| LibreOffice.app | optional | "Open in LibreOffice" external editing | `/Applications/LibreOffice.app`, Linux `libreoffice`/`soffice`, Windows defaults |
+| A local app (PowerPoint / WPS / LibreOffice) | optional | "Edit in a local app" fine-tuning; the OS default handler is used unless `editor` pins one | the system default handler; `editor` config to override |
 | `lark-cli` | optional | Feishu documents/comments (early P5 channel) | `~/.npm-global/bin`, `~/.local/bin`, `/usr/local/bin`, `/opt/homebrew/bin` |
 
 Paths can be pinned in a **config file** or via **environment variables**
@@ -106,6 +106,7 @@ the plugin/DSH after editing):
 {
   "chrome": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "drawio": "/Applications/draw.io.app/Contents/MacOS/draw.io",
+  "editor": "/Applications/Microsoft PowerPoint.app",
   "libreoffice": "/Applications/LibreOffice.app",
   "larkCli": "/opt/homebrew/bin/lark-cli",
   "python": "/path/to/python3",
@@ -128,7 +129,8 @@ only contains local paths, no secrets.
 | `ARTIFACT_WORKBENCH_CHROME` | auto-detected | Chrome/Chromium for H5 snapshots |
 | `ARTIFACT_WORKBENCH_DRAWIO` | auto-detected | draw.io Desktop CLI (page export) |
 | `ARTIFACT_WORKBENCH_DRAWIO_APP` | same as `ARTIFACT_WORKBENCH_DRAWIO` | draw.io app for "Open in draw.io" |
-| `ARTIFACT_WORKBENCH_LIBREOFFICE` | auto-detected | LibreOffice app for "Open in LibreOffice" |
+| `ARTIFACT_WORKBENCH_EDITOR` | unset | app used by "Edit in a local app" (PowerPoint / WPS / LibreOffice); the OS default handler is used when unset |
+| `ARTIFACT_WORKBENCH_LIBREOFFICE` | auto-detected | LibreOffice path, only as a fallback when the host has no desktop opener |
 | `ARTIFACT_WORKBENCH_LARK_CLI` | auto-detected | `lark-cli` path |
 | `ARTIFACT_WORKBENCH_FEISHU_ACCOUNTS` | `https://accounts.feishu.cn` | Feishu OAuth endpoint (testing) |
 | `ARTIFACT_WORKBENCH_FEISHU_OPEN` | `https://open.feishu.cn` | Feishu Open API endpoint (testing) |
@@ -161,7 +163,7 @@ manually.
   outside-workspace artifacts are read-only.
 - **Route auth**: Host routes are mounted on the existing DSH connection server,
   reusing DSH owner-browser authentication, plus a session-liveness check.
-- **External programs**: LibreOffice / draw.io / Chrome / lark-cli are spawned
+- **External programs**: the OS opener (`open` / `explorer.exe` / `xdg-open`), a configured editor, draw.io, Chrome and lark-cli are spawned
   with argv arrays (no shell interpolation); file paths are passed as data only.
 - **H5 isolation**: report HTML runs in a `sandbox="allow-scripts"` iframe
   (no `allow-same-origin`), so scripts cannot read DSH cookies, localStorage or
@@ -184,7 +186,7 @@ See [SECURITY.md](SECURITY.md) for details and how to report vulnerabilities.
 2. Click the delivery card/file link → the "Artifact Workbench" tab opens in the sidebar.
 3. "Annotate" → click a page element or drag a box; manage threads/resolution/filters in the bottom drawer.
 4. "Send to DSH" puts unresolved annotations into the composer; confirm to send. The canvas reloads when the agent rewrites the file.
-5. "Edit" → double-click text for inline editing, drag/resize shapes, or use the inspector; auto-save is on by default (1500 ms idle) and ⌘/Ctrl+S always works. Use "Edit in LibreOffice" when native interaction is needed.
+5. "Edit" → double-click text for inline editing, drag/resize shapes, or use the inspector; auto-save is on by default (1500 ms idle) and ⌘/Ctrl+S always works. Use "Edit in a local app" when native interaction is needed (the OS default handler, i.e. the PowerPoint/WPS you normally use).
 6. For `.drawio`, the embedded editor opens directly (offline); select nodes to write node-level annotations in the side panel.
 7. Feishu: after configuring `lark-cli` or an OAuth app, browse docx/wiki read-only and manage comments in the sidebar.
 
@@ -196,7 +198,7 @@ See [SECURITY.md](SECURITY.md) for details and how to report vulnerabilities.
 - H5 is annotate-only and never modifies the source; only local referenced assets are served, external/CDN assets are not automatically allowed.
 - `.drawio` participates in the page-image pipeline for up to 30 pages (the embedded editor itself has no page limit); node annotations are anchored by mxCell id and become orphaned when the node is deleted.
 - Mermaid source saves are not syntax-validated; a failed render rolls the source back, and only the last 5 backups are kept.
-- Native external editing requires LibreOffice / draw.io installed locally; non-macOS platforms are not end-to-end verified.
+- Native external editing opens the OS default handler, so PowerPoint, WPS or LibreOffice must be installed; if a configured `editor` path is missing the request fails with an explicit error. draw.io is only used for diagrams. Verified end-to-end on Windows; Linux is untested.
 - Feishu integration supports docx/wiki only and needs an app or local `lark-cli` authorization.
 - `.xlsx` is not taken over (Excel preview-only is not implemented).
 - Only the Western metric-compatible families (Carlito/Caladea) are bundled; Chinese fonts come from the system and Office and missing ones only produce a warning. LibreOffice and PowerPoint layout can still differ.

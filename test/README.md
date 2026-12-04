@@ -15,7 +15,7 @@ npm dependency is required.
 | `@deepseek-ai/libreoffice-kit` from the installed DSH desktop app | PPTX/PDF page rendering + inventory (`inventory.py`) | `DSH_RESOURCES` / `ARTIFACT_WORKBENCH_RESOURCES` |
 | Bundled `fonts/` (Carlito, Caladea) | Western metric-compatible substitution in every render | — (ships with the repo) |
 | python-pptx in the DSH runtime Python | PPTX inventory and structured edit ops | `ARTIFACT_WORKBENCH_PYTHON` |
-| LibreOffice.app (macOS) / libreoffice (other) | only `open-native` dry-run tests; not needed by the rest | `ARTIFACT_WORKBENCH_LIBREOFFICE` |
+| OS default handler (`open` / `explorer.exe` / `xdg-open`), or a known LibreOffice install as fallback | only the `open-native` dry-run test; not needed by the rest | `ARTIFACT_WORKBENCH_EDITOR` (explicit app), `ARTIFACT_WORKBENCH_LIBREOFFICE` |
 | draw.io Desktop | `.drawio`/`.mmd` page rendering (`diagram-smoke`, `source-http`) | `ARTIFACT_WORKBENCH_DRAWIO` |
 | Chrome/Chromium | HTML → PDF snapshots (`html-smoke`) | `ARTIFACT_WORKBENCH_CHROME` |
 | bash | `test/feishu-smoke.mjs` runs a fake `lark-cli` fixture | — |

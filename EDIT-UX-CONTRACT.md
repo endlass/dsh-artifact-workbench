@@ -4,15 +4,15 @@
 > 「Lead / Client 分工」「只改某个文件」等协作约束仅对当时有效，实现细节可能已演进。
 > 当前行为以 [README.md](README.md)、[SECURITY.md](SECURITY.md) 与代码为准。
 
-目标：解决“Apply→Save 两步感”，让编辑模式接近直接编辑；同时提供 LibreOffice 原生编辑兜底。
+目标：解决“Apply→Save 两步感”，让编辑模式接近直接编辑；同时提供用本机 Office / WPS / LibreOffice 原生编辑的兜底。
 
 ## 1. Host 新增（Lead 实现，已可用）
 
 ### `POST open-native`
 body `{sessionId, path}`：
 - 校验 session/path 存在、`.pptx`、workspace 内可写；
-- macOS 通过 `open -a` 启动应用包，Linux/Windows 直接启动解析到的二进制；返回 `{ok:true, app:'LibreOffice', path}`；
-- 文件不存在 404；workspace 外 403；应用缺失 500（`native-app-missing`）；同一 deck 请求做 3s 去重限流；
+- 打开目标解析顺序：`editor` 配置 / `ARTIFACT_WORKBENCH_EDITOR` → 系统默认打开方式（macOS `open`、Windows `explorer.exe`、Linux `xdg-open`）→ 已知 LibreOffice 安装；macOS 应用包用 `open -a`，其余直接启动解析到的二进制；返回 `{ok:true, app, path}`（`app` 为 `the default application` 或具体 app 名）；
+- 文件不存在 404；workspace 外 403；无可用应用 / 配置的 `editor` 已不存在均为 500（`native-app-missing`）；同一 deck 请求做 3s 去重限流；
 - 测试/无 GUI 时 Host 支持 `PPT_WORKBENCH_OPEN_DRY_RUN=1`（返回 `{ok:true,dryRun:true}`，不启动）。
 - 外部保存后依赖现有 `content.revision` 自动刷新；若 `content` revision 不更新，可再加 `GET meta` 轮询（先不假设，需实测）。
 
@@ -46,9 +46,10 @@ body `{sessionId, path}`：
 - 409 stale：显示现有冲突 banner，自动保存停止；重新加载后恢复。
 - 保存成功后 adopt 响应；不要因自动保存弹过多 success toast（silent）。
 
-### 2.5 外部 LibreOffice
-- 编辑栏增加按钮「在 LibreOffice 中编辑」（icon 可选）。
-- 点击时：若 pending>0 先 await saveAll()；成功后再 `POST open-native`；toast「已在 LibreOffice 打开，保存后会刷新」；失败 toast。
+### 2.5 外部本地应用（PowerPoint / WPS / LibreOffice）
+- 编辑栏增加按钮「在本地应用中编辑」（icon 可选）。
+- 点击时：若 pending>0 先 await saveAll()；成功后再 `POST open-native`；toast「已用本机应用打开，保存后会刷新」；失败 toast。
+- 打开目标由 Host 解析：`editor` 配置 / `ARTIFACT_WORKBENCH_EDITOR` 指定 → 系统默认打开方式（`open` / `explorer.exe` / `xdg-open`）→ 已知 LibreOffice 安装（无桌面打开方式时兜底）。图表仍只解析 draw.io。
 - 外部保存触发 deck sha/revision 变化时沿用现有刷新逻辑；若当前有 pending（理论上已先保存），走冲突 banner。
 - 不在 Host 未就绪/非 macOS 时隐藏按钮？可显示但失败 toast；最好根据 `navigator.platform`/Host 能力，但简单即可。
 
