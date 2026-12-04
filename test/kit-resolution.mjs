@@ -69,10 +69,15 @@ try {
   delete process.env.ARTIFACT_WORKBENCH_KIT;
   resetKitCache();
 
-  // With no override the plugin's own dependency is preferred over DSH; when
-  // neither is installed the resolution is simply null (reported by /health).
+  // With no override the Kit ships with DSH and the plugin follows that version;
+  // a locally installed package is only the last resort. Nothing installed
+  // resolves to null (reported by /health).
   const fallbackCandidates = kitCandidates();
   assert.ok(fallbackCandidates.every((candidate) => ['config', 'package', 'dsh'].includes(candidate.source)));
+  const sources = fallbackCandidates.map((candidate) => candidate.source);
+  if (sources.includes('package')) {
+    assert.ok(sources.indexOf('dsh') < sources.indexOf('package'), 'the DSH copy must win over a local package');
+  }
   const auto = resolveKit();
   assert.ok(auto === null || ['package', 'dsh'].includes(auto.source));
   console.log(

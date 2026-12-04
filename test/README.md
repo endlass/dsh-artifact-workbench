@@ -12,7 +12,7 @@ npm dependency is required.
 
 | Requirement | Why | Env override |
 | --- | --- | --- |
-| `@deepseek-ai/libreoffice-kit` (plugin dependency, or the copy inside the DSH desktop app) | PPTX/PDF page rendering + inventory (`inventory.py`) | `ARTIFACT_WORKBENCH_KIT` (package dir), `DSH_RESOURCES` / `ARTIFACT_WORKBENCH_RESOURCES` (DSH copy) |
+| `@deepseek-ai/libreoffice-kit` — the copy inside the DSH desktop app (a locally installed package is only a fallback) | PPTX/PDF page rendering + inventory (`inventory.py`) | `ARTIFACT_WORKBENCH_KIT` (package dir), `DSH_RESOURCES` / `ARTIFACT_WORKBENCH_RESOURCES` (DSH copy) |
 | Bundled `fonts/` (Carlito, Caladea) | Western metric-compatible substitution in every render | — (ships with the repo) |
 | python-pptx in the DSH runtime Python | PPTX inventory and structured edit ops | `ARTIFACT_WORKBENCH_PYTHON` |
 | OS default handler (`open` / `explorer.exe` / `xdg-open`), or a known LibreOffice install as fallback | only the `open-native` dry-run test; not needed by the rest | `ARTIFACT_WORKBENCH_EDITOR` (explicit app), `ARTIFACT_WORKBENCH_LIBREOFFICE` |

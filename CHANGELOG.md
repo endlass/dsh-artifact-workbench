@@ -12,19 +12,18 @@ exists fails with an explicit message instead of silently opening something
 else. Diagrams still resolve draw.io explicitly. The `.drawio` and revision/
 conflict behaviour is unchanged.
 
-**The Kit is a real dependency now.** `@deepseek-ai/libreoffice-kit` is declared
-in `package.json` and resolved in this order: `kit` config /
-`ARTIFACT_WORKBENCH_KIT` → the plugin's own dependency → the copy shipped inside
-the DSH desktop app. Moving or downgrading DSH can no longer break rendering,
-and npm installs carry their own engine. `GET health` reports the resolved
-source and version; a missing Kit fails with an actionable error
-(`kit-missing`) instead of a raw `ERR_MODULE_NOT_FOUND`. `engines.node` is now
-`>=22.19.0`, the Kit's floor.
+**The Kit follows the DSH version.** No dependency is declared: the engine ships
+inside the DSH desktop app, so only one copy lives on disk and DSH upgrades
+carry engine fixes. Resolution: `kit` config / `ARTIFACT_WORKBENCH_KIT` → the
+DSH copy → a locally installed `@deepseek-ai/libreoffice-kit` (fallback only).
+`GET health` reports the resolved source and version, a missing Kit fails with an
+actionable `kit-missing` error instead of a raw `ERR_MODULE_NOT_FOUND`, and the
+render cache key already includes the engine version, so a DSH upgrade re-renders
+once instead of serving stale pages.
 
-Known constraint: the Kit's native helper cannot run from a directory that
-carries a low-integrity label (a sandbox-hardened workspace fails rendering with
-`ios_base::failbit`). Standard installs under `~/.dsh/profiles/...` are
-unaffected; `ARTIFACT_WORKBENCH_KIT` points at an ordinary directory otherwise.
+Constraint (relevant only to `kit` overrides): the Kit's native helper cannot run
+from a directory that carries a low-integrity label — a sandbox-hardened
+workspace fails rendering with `ios_base::failbit`. The DSH copy is unaffected.
 
 **Font supply without a LibreOffice installation.** The Kit bundles no fonts, so
 the metric-compatible families that a LibreOffice install used to provide are
