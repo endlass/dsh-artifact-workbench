@@ -77,7 +77,7 @@ untouched.
 
 | Dependency | Required? | Used for | Auto-detected locations |
 | --- | --- | --- | --- |
-| LibreOffice Kit shipped with DSH | required (bundled with DSH) | PPTX/PDF page rendering, inventory | `$DSH_RESOURCES/app.asar.unpacked/...` |
+| LibreOffice Kit | required | PPTX/PDF page rendering, inventory | ① `kit` config ② the plugin's own `@deepseek-ai/libreoffice-kit` dependency ③ the DSH copy at `$DSH_RESOURCES/app.asar.unpacked/...` |
 | Bundled fonts | required (inside this package) | metric-compatible substitutes for Calibri / Cambria (Carlito / Caladea) used by the Kit | `fonts/` (packaged, never installed system-wide) |
 | python-pptx | required (DSH runtime) | PPTX inventory / edit ops | DSH runtime python |
 | **draw.io Desktop** | required to open `.drawio`/`.mmd` | page image export (the embedded editor itself is offline) | `/Applications/draw.io.app`, `/usr/bin/drawio`, `/snap/bin/drawio`, Windows defaults |
@@ -110,12 +110,24 @@ the plugin/DSH after editing):
   "libreoffice": "/Applications/LibreOffice.app",
   "larkCli": "/opt/homebrew/bin/lark-cli",
   "python": "/path/to/python3",
-  "fonts": "/path/to/extra/fonts"
+  "fonts": "/path/to/extra/fonts",
+  "kit": "/path/to/@deepseek-ai/libreoffice-kit"
 }
 ```
 
-All fields are optional; missing entries fall back to auto-detection. The file
-only contains local paths, no secrets.
+All fields are optional; missing entries fall back to auto-detection. `kit`
+points at a `@deepseek-ai/libreoffice-kit` package directory (or its
+`lib/index.js`); without it the plugin's own dependency is used first and the
+DSH copy second. `GET health` reports the resolved source and version
+(`kit: {source, version}`).
+
+> ⚠️ The Kit's native helper cannot run from a directory that carries a
+> **low-integrity label** (a workspace hardened by a sandbox fails rendering
+> with `ios_base::failbit`). Normal installs under
+> `~/.dsh/profiles/<profile>/node_modules` are unaffected; point `kit` at the
+> DSH copy or another ordinary directory when a development tree is labelled.
+
+The file only contains local paths, no secrets.
 
 ## Configuration (environment variables)
 
@@ -123,7 +135,8 @@ only contains local paths, no secrets.
 | --- | --- | --- |
 | `DSH_HOME` | `~/.dsh` | DSH home; determines the plugin storage root |
 | `ARTIFACT_WORKBENCH_STORAGE` | `$DSH_HOME/storages/dsh-artifact-workbench` | plugin cache/log/credential root |
-| `DSH_RESOURCES` / `ARTIFACT_WORKBENCH_RESOURCES` | auto-detected DSH resources dir | LibreOffice Kit root |
+| `DSH_RESOURCES` / `ARTIFACT_WORKBENCH_RESOURCES` | auto-detected DSH resources dir | where the DSH copy of the LibreOffice Kit lives |
+| `ARTIFACT_WORKBENCH_KIT` | resolved | Kit package directory (or `lib/index.js`), ahead of the plugin dependency and the DSH copy |
 | `ARTIFACT_WORKBENCH_PYTHON` | DSH runtime python3 | python-pptx interpreter |
 | `ARTIFACT_WORKBENCH_FONTS` | unset | extra font directories (`path.delimiter` separated), after the bundled fonts |
 | `ARTIFACT_WORKBENCH_CHROME` | auto-detected | Chrome/Chromium for H5 snapshots |
@@ -202,6 +215,7 @@ See [SECURITY.md](SECURITY.md) for details and how to report vulnerabilities.
 - Feishu integration supports docx/wiki only and needs an app or local `lark-cli` authorization.
 - `.xlsx` is not taken over (Excel preview-only is not implemented).
 - Only the Western metric-compatible families (Carlito/Caladea) are bundled; Chinese fonts come from the system and Office and missing ones only produce a warning. LibreOffice and PowerPoint layout can still differ.
+- The Kit's native helper cannot run from a directory with a low-integrity label (sandbox-hardened workspaces fail rendering); standard install paths are unaffected — see the `kit` config note above.
 - The repository is fairly large (~45 MB excluding `.git`): a ~41 MB draw.io vendor tree under `editor/` plus ~2.9 MB of metric-compatible fonts under `fonts/`; `npm pack` is ~12.5 MB compressed / ~45 MB unpacked. This keeps the plugin offline-capable and installable as a single package; splitting the vendor assets into a separate package is future work.
 
 ## Uninstall
@@ -216,7 +230,7 @@ See [SECURITY.md](SECURITY.md) for details and how to report vulnerabilities.
 ```bash
 npm run check       # syntax check of all hand-written JS (index/client/lib/test/scripts)
 npm run test:smoke  # dependency-free subset (same as CI)
-npm test            # full suite: also needs the DSH desktop LibreOffice Kit, python-pptx, draw.io Desktop, Chrome
+npm test            # full suite: also needs the LibreOffice Kit (plugin dependency or DSH copy), python-pptx, draw.io Desktop, Chrome
 npm pack --dry-run  # inspect package files and size
 ```
 
@@ -234,6 +248,7 @@ Release steps: [PUBLISHING.md](PUBLISHING.md).
 index.js              Host half: /api/dsh-artifact-workbench/* routes (deck/slide/annotations/edit/history/undo/redo/open-native/source/feishu/health)
 client.js             Client half: sidebar renderer/body, browse/annotate/edit/auto-save, drawio iframe, H5 iframe, Feishu tab
 lib/render.mjs        LibreOffice Kit render queue, render cache keys, PDF/H5/diagram orchestration, external program detection
+lib/kit.mjs           Kit resolution (config → plugin dependency → DSH copy) and version readout
 lib/fonts.mjs         bundled font files, platform/Office font directories, render cache fingerprint
 lib/artifacts/        adapter registry (pptx editable / pdf / html / diagram)
 lib/annotations.mjs   annotation sidecar schema v2, anchor repair, drawio cell annotations

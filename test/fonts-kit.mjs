@@ -1,22 +1,22 @@
 /**
  * Bundled fonts against the real LibreOffice Kit:
  *   node test/fonts-kit.mjs
- * Needs the Kit from the installed DSH desktop app. Renders one fixture page
- * with the same `fontDirectories` the plugin passes and reports the Kit's
- * `missingFonts`, so a broken font list cannot pass silently.
+ * Needs the LibreOffice Kit (plugin dependency or the DSH desktop copy).
+ * Renders one fixture page with the same `fontDirectories` the plugin passes and
+ * reports the Kit's `missingFonts`, so a broken font list cannot pass silently.
  */
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { fontStatus, resolveFontDirectories } from '../lib/fonts.mjs';
-import { KIT_INDEX } from '../lib/util.mjs';
+import { kitMissingMessage, resolveKit } from '../lib/kit.mjs';
 
-if (!existsSync(KIT_INDEX)) {
-  console.log(`[skip] LibreOffice Kit not found at ${KIT_INDEX}`);
+const kitEntry = resolveKit();
+if (!kitEntry) {
+  console.log(`[skip] ${kitMissingMessage()}`);
   process.exit(0);
 }
 
@@ -25,7 +25,7 @@ assert.equal(status.missing.length, 0, `bundled font files missing: ${status.mis
 
 const deck = fileURLToPath(new URL('./fixtures/deck-v1.pptx', import.meta.url));
 const work = await mkdtemp(join(tmpdir(), 'artifact-wb-fonts-'));
-const kit = await import(pathToFileURL(KIT_INDEX).href);
+const kit = await import(pathToFileURL(kitEntry.index).href);
 const converter = await kit.createConverter({
   timeoutMs: 180_000,
   fontDirectories: resolveFontDirectories(),

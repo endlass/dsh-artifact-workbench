@@ -12,7 +12,7 @@ npm dependency is required.
 
 | Requirement | Why | Env override |
 | --- | --- | --- |
-| `@deepseek-ai/libreoffice-kit` from the installed DSH desktop app | PPTX/PDF page rendering + inventory (`inventory.py`) | `DSH_RESOURCES` / `ARTIFACT_WORKBENCH_RESOURCES` |
+| `@deepseek-ai/libreoffice-kit` (plugin dependency, or the copy inside the DSH desktop app) | PPTX/PDF page rendering + inventory (`inventory.py`) | `ARTIFACT_WORKBENCH_KIT` (package dir), `DSH_RESOURCES` / `ARTIFACT_WORKBENCH_RESOURCES` (DSH copy) |
 | Bundled `fonts/` (Carlito, Caladea) | Western metric-compatible substitution in every render | — (ships with the repo) |
 | python-pptx in the DSH runtime Python | PPTX inventory and structured edit ops | `ARTIFACT_WORKBENCH_PYTHON` |
 | OS default handler (`open` / `explorer.exe` / `xdg-open`), or a known LibreOffice install as fallback | only the `open-native` dry-run test; not needed by the rest | `ARTIFACT_WORKBENCH_EDITOR` (explicit app), `ARTIFACT_WORKBENCH_LIBREOFFICE` |
@@ -34,6 +34,7 @@ Tests write only to OS temp directories and the plugin storage root
 | Test | CI smoke | Needs |
 | --- | --- | --- |
 | `fonts.mjs` | ✅ | — |
+| `kit-resolution.mjs` | ✅ | — |
 | `editor-assets.mjs` | ✅ | — |
 | `drawio-annotations.mjs` | ✅ | — |
 | `html-artifact.mjs` | ✅ | — |
@@ -41,16 +42,16 @@ Tests write only to OS temp directories and the plugin storage root
 | `feishu-oauth.mjs` | ✅ | — |
 | `p0-regression.mjs` | ✅ | — |
 | `history-immutable.mjs` | ✅ | deck fixture |
-| `fonts-kit.mjs` | — | DSH LibreOffice Kit |
-| `host-smoke.mjs` | — | DSH LibreOffice Kit + python-pptx |
-| `annotation-multi.mjs` | — | DSH LibreOffice Kit |
-| `annotation-concurrency.mjs` | — | DSH LibreOffice Kit |
-| `annotation-schema.mjs` | — | DSH LibreOffice Kit |
-| `edit-smoke.mjs` | — | DSH LibreOffice Kit + python-pptx |
-| `edit-http.mjs` | — | DSH LibreOffice Kit + python-pptx |
-| `pdf-smoke.mjs` | — | DSH LibreOffice Kit |
-| `pdf-http.mjs` | — | DSH LibreOffice Kit |
-| `html-smoke.mjs` | — | DSH LibreOffice Kit + Chrome/Chromium |
+| `fonts-kit.mjs` | — | LibreOffice Kit |
+| `host-smoke.mjs` | — | LibreOffice Kit + python-pptx |
+| `annotation-multi.mjs` | — | LibreOffice Kit |
+| `annotation-concurrency.mjs` | — | LibreOffice Kit |
+| `annotation-schema.mjs` | — | LibreOffice Kit |
+| `edit-smoke.mjs` | — | LibreOffice Kit + python-pptx |
+| `edit-http.mjs` | — | LibreOffice Kit + python-pptx |
+| `pdf-smoke.mjs` | — | LibreOffice Kit |
+| `pdf-http.mjs` | — | LibreOffice Kit |
+| `html-smoke.mjs` | — | LibreOffice Kit + Chrome/Chromium |
 | `diagram-smoke.mjs` | — | draw.io Desktop CLI |
 | `source-http.mjs` | — | draw.io Desktop CLI |
 

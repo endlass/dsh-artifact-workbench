@@ -30,7 +30,7 @@ Artifact Workbench 是一个 [DSH（DeepSeek Harness）](https://github.com/deep
 
 ## 系统要求
 
-- **DSH 桌面版**（Electron）。插件依赖 DSH 右侧栏的 document preview / sidebar right 扩展点与 DSH 自带的 LibreOffice Kit。
+- **DSH 桌面版**（Electron）。插件依赖 DSH 右侧栏的 document preview / sidebar right 扩展点，以及 LibreOffice Kit（见下方依赖表，插件自带 npm 依赖，DSH 自带副本兜底）。
 - DSH **0.2.x**（开发验证：0.2.1-rc.5 → 0.2.2-rc.1，`package.json` 约束为 `>=0.2.0-rc.2 <0.3.0`）。
 - 宿主 Node **>= 22**（插件运行在 DSH 主进程里，不需要用户自己装 Node）。
 - macOS 为主力验证平台；Windows / Linux 有路径探测与启动分支，但尚未实机端到端验证。
@@ -70,7 +70,7 @@ npm run check && npm run test:smoke   # 可选：先自检
 
 | 依赖 | 是否必需 | 用途 | 自动探测位置 |
 | --- | --- | --- | --- |
-| DSH 自带的 LibreOffice Kit | 必需（随 DSH 安装） | PPTX / PDF 页图渲染、inventory | `$DSH_RESOURCES/app.asar.unpacked/...` |
+| LibreOffice Kit | 必需 | PPTX / PDF 页图渲染、inventory | ① 配置 `kit` ② 插件自带依赖 `@deepseek-ai/libreoffice-kit` ③ DSH 自带副本 `$DSH_RESOURCES/app.asar.unpacked/...` |
 | 内置字体 | 必需（随插件包） | Calibri / Cambria 的度量兼容替代（Carlito / Caladea），供 Kit 排版 | `fonts/`（安装包内，不装系统） |
 | python-pptx | 必需（随 DSH 运行时） | PPTX inventory / 编辑 op | DSH runtime python |
 | **draw.io Desktop** | 打开 `.drawio`/`.mmd` 时必需 | 页图导出（内嵌编辑器本身离线可用） | `/Applications/draw.io.app`、`/usr/bin/drawio`、`/snap/bin/drawio`、Windows 默认安装位置 |
@@ -94,11 +94,16 @@ npm run check && npm run test:smoke   # 可选：先自检
   "libreoffice": "/Applications/LibreOffice.app",
   "larkCli": "/opt/homebrew/bin/lark-cli",
   "python": "/path/to/python3",
-  "fonts": "/path/to/extra/fonts"
+  "fonts": "/path/to/extra/fonts",
+  "kit": "/path/to/@deepseek-ai/libreoffice-kit"
 }
 ```
 
 所有字段可选；不填则自动探测。文件只含本机路径，不含密钥。
+
+`kit` 是 LibreOffice Kit 包目录（或它的 `lib/index.js`）。不填时的解析顺序：插件自带依赖 `@deepseek-ai/libreoffice-kit` → DSH 自带副本。`GET health` 会返回当前实际使用的来源与版本（`kit: {source, version}`）。
+
+> ⚠️ Kit 的原生 helper 无法从带 **low-integrity 标签**的目录运行（例如被沙箱加固过的工作区，渲染会报 `ios_base::failbit`）。正常的安装位置 `~/.dsh/profiles/<profile>/node_modules` 不受影响；开发目录带这个标签时，用 `kit` 配置指向 DSH 自带副本或其它普通目录。
 
 ## 配置项（环境变量）
 
@@ -107,6 +112,7 @@ npm run check && npm run test:smoke   # 可选：先自检
 | `DSH_HOME` | `~/.dsh` | DSH home；决定插件存储根 |
 | `ARTIFACT_WORKBENCH_STORAGE` | `$DSH_HOME/storages/dsh-artifact-workbench` | 插件缓存/日志/凭据根目录 |
 | `DSH_RESOURCES` / `ARTIFACT_WORKBENCH_RESOURCES` | DSH 安装资源目录（自动探测） | LibreOffice Kit 所在根 |
+| `ARTIFACT_WORKBENCH_KIT` | 自动解析 | LibreOffice Kit 包目录（或 `lib/index.js`），优先于插件依赖与 DSH 副本 |
 | `ARTIFACT_WORKBENCH_PYTHON` | DSH runtime python3 | python-pptx 解释器 |
 | `ARTIFACT_WORKBENCH_FONTS` | 未设置 | 额外字体目录（`path.delimiter` 分隔多个），排在包内字体之后 |
 | `ARTIFACT_WORKBENCH_CHROME` | 自动探测 | H5 快照用 Chrome/Chromium |
@@ -169,6 +175,7 @@ npm run check && npm run test:smoke   # 可选：先自检
 - 飞书集成仅支持 docx/wiki；需要自备应用或本机 `lark-cli` 授权。
 - 不接管 `.xlsx`（Excel 只预览场景未实现）。
 - 包内只带西文度量兼容字体（Carlito/Caladea）；中文靠系统与 Office 字体匹配，缺字只告警不失败。LibreOffice 与 PowerPoint 仍存在版式差异。
+- Kit 的原生 helper 不能从带 low-integrity 标签的目录运行（沙箱加固过的工作区会渲染失败）；标准安装路径不受影响，见上文 `kit` 配置说明。
 - 仓库体积较大（约 45 MB，不含 `.git`），其中 `editor/` 是 ~41 MB 的 draw.io vendor、`fonts/` 是 ~2.9 MB 的度量兼容字体；`npm pack` 约 12.5 MB（压缩后）/ ~45 MB（解包）。这样做是为了离线可用与单包安装，暂不拆分为独立资源包。
 
 ## 卸载
@@ -183,7 +190,7 @@ npm run check && npm run test:smoke   # 可选：先自检
 ```bash
 npm run check       # 所有手写 JS 的语法检查（index/client/lib/test/scripts）
 npm run test:smoke  # 无外部依赖子集（CI 同款）
-npm test            # 全量测试：还需要 DSH 桌面版自带的 LibreOffice Kit、python-pptx、draw.io Desktop、Chrome
+npm test            # 全量测试：还需要 LibreOffice Kit（插件依赖或 DSH 自带）、python-pptx、draw.io Desktop、Chrome
 npm pack --dry-run  # 查看发布包文件与体积
 ```
 
@@ -197,6 +204,7 @@ CI 与发布流程见 [PUBLISHING.md](PUBLISHING.md)。
 index.js              Host 半：/api/dsh-artifact-workbench/* 路由（deck/slide/annotations/edit/history/undo/redo/open-native/source/feishu/health）
 client.js             Client 半：右侧栏 renderer/body、浏览/批注/编辑/自动保存/drawio iframe/H5 iframe/飞书 tab
 lib/render.mjs        LibreOffice Kit 渲染队列、渲染缓存键、PDF/H5/diagram 编排、外部程序探测
+lib/kit.mjs           Kit 解析（配置 → 插件依赖 → DSH 副本）与版本读取
 lib/fonts.mjs         包内字体、系统/Office 字体目录、渲染缓存字体指纹
 lib/artifacts/        adapter registry（pptx 可编辑 / pdf / html / diagram）
 lib/annotations.mjs   批注侧车 schema v2、锚点修复、drawio cell 批注

@@ -29,6 +29,7 @@ import { addFeishuComment, feishuStatus, listFeishuComments, readFeishuDoc, repl
 import { getFeishuAuthStatus, saveFeishuAppConfig, startFeishuLogin, pollFeishuLogin, logoutFeishu } from './lib/feishu-oauth.mjs';
 import { ARTIFACT_ROUTE, registerHtmlArtifact, serveHtmlArtifact } from './lib/html-server.mjs';
 import { EditOpError, getEditBackend } from './lib/edit-backend.mjs';
+import { kitMissingMessage, resolveKit } from './lib/kit.mjs';
 import {
   ensureCurrentSnapshot,
   fsyncDirectory,
@@ -565,12 +566,16 @@ export function apply(ctx) {
   }), 'dsh-artifact-workbench: h5 artifact assets');
 
   route('health', ['GET'], 'buffered', async () => {
+    const kit = resolveKit();
     return json(200, {
       ok: true,
       plugin: 'dsh-artifact-workbench',
       phase: 'P1',
       node: process.version,
       storage: STORAGE,
+      kit: kit
+        ? { source: kit.source, version: kit.version }
+        : { source: null, version: null, error: kitMissingMessage() },
     });
   });
 
