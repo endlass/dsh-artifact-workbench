@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased — 2026-12-04
+
+**Font supply without a LibreOffice installation.** The Kit bundles no fonts, so
+the metric-compatible families that a LibreOffice install used to provide are
+now shipped in `fonts/` (8 TTF, ≈2.9 MB: Carlito for Calibri, Caladea for
+Cambria; see `fonts/README.md` for hashes and licenses).
+
+- `lib/fonts.mjs`: bundled font discovery, platform system directories and
+  Microsoft Office font locations (mirrors Kit 0.2.5 defaults, which a caller
+  replaces wholesale when `fontDirectories` is set), `ARTIFACT_WORKBENCH_FONTS`
+  / config `fonts` extras, and a content fingerprint.
+- `lib/render.mjs`: `createConverter({ fontDirectories })`; every render
+  manifest now records `version`, `renderKey`, `engineVersion` and
+  `fontFingerprint`, and a cache hit requires all of them to match. Fonts change
+  line breaks and page counts, so previously a font update could keep serving
+  stale page images (and stale annotation anchors).
+- **Fixed (Windows)**: page manifest paths are stored as file names. The Kit
+  reports absolute engine paths; `image.path.split('/')` never split a Windows
+  path, so `readSlide`/PDF page images returned 404 on Windows.
+- **Fixed (Windows)**: `findPython()` now also probes
+  `dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe`, which is
+  where the DSH runtime installs it on Windows.
+- Config: `fonts` key and `ARTIFACT_WORKBENCH_FONTS` (extra font directories,
+  `path.delimiter` separated).
+- Tests: `test/fonts.mjs` (dependency-free: file presence, SFNT family names,
+  fingerprint, directory assembly, cache-manifest contract) and
+  `test/fonts-kit.mjs` (renders a fixture page with the bundled fonts and
+  reports `missingFonts`); both are wired into `test:smoke` / `test`.
+- Docs: README/README.en dependency and configuration tables, `fonts/README.md`,
+  licence index and third-party notices.
+
 ## 0.15.1 — 2026-11-10
 
 - **Workspace boundary**: annotation/history/lock/temp/backup paths under

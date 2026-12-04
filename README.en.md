@@ -78,6 +78,7 @@ untouched.
 | Dependency | Required? | Used for | Auto-detected locations |
 | --- | --- | --- | --- |
 | LibreOffice Kit shipped with DSH | required (bundled with DSH) | PPTX/PDF page rendering, inventory | `$DSH_RESOURCES/app.asar.unpacked/...` |
+| Bundled fonts | required (inside this package) | metric-compatible substitutes for Calibri / Cambria (Carlito / Caladea) used by the Kit | `fonts/` (packaged, never installed system-wide) |
 | python-pptx | required (DSH runtime) | PPTX inventory / edit ops | DSH runtime python |
 | **draw.io Desktop** | required to open `.drawio`/`.mmd` | page image export (the embedded editor itself is offline) | `/Applications/draw.io.app`, `/usr/bin/drawio`, `/snap/bin/drawio`, Windows defaults |
 | **Chrome / Chromium** | required to open `.html` | H5 → PDF snapshot (page count/thumbnails) | Chrome/Chromium/Edge app bundles, `google-chrome`, `chromium`, Windows defaults |
@@ -87,6 +88,13 @@ untouched.
 Paths can be pinned in a **config file** or via **environment variables**
 (environment wins). DSH desktop GUI does not inherit shell environment
 variables, so desktop users should prefer the config file.
+
+No LibreOffice installation is needed for fonts: `fonts/` ships Carlito
+(Calibri) and Caladea (Cambria) and hands them to the Kit together with the
+system and Microsoft Office font directories. Chinese families follow the Kit's
+default fallback groups (宋体→Songti SC, 微软雅黑→PingFang SC, …) and missing
+ones still surface as the "missing fonts" chip. Extra customer fonts can be
+pointed at with the `fonts` config key or `ARTIFACT_WORKBENCH_FONTS`.
 
 ### Config file
 
@@ -100,7 +108,8 @@ the plugin/DSH after editing):
   "drawio": "/Applications/draw.io.app/Contents/MacOS/draw.io",
   "libreoffice": "/Applications/LibreOffice.app",
   "larkCli": "/opt/homebrew/bin/lark-cli",
-  "python": "/path/to/python3"
+  "python": "/path/to/python3",
+  "fonts": "/path/to/extra/fonts"
 }
 ```
 
@@ -115,6 +124,7 @@ only contains local paths, no secrets.
 | `ARTIFACT_WORKBENCH_STORAGE` | `$DSH_HOME/storages/dsh-artifact-workbench` | plugin cache/log/credential root |
 | `DSH_RESOURCES` / `ARTIFACT_WORKBENCH_RESOURCES` | auto-detected DSH resources dir | LibreOffice Kit root |
 | `ARTIFACT_WORKBENCH_PYTHON` | DSH runtime python3 | python-pptx interpreter |
+| `ARTIFACT_WORKBENCH_FONTS` | unset | extra font directories (`path.delimiter` separated), after the bundled fonts |
 | `ARTIFACT_WORKBENCH_CHROME` | auto-detected | Chrome/Chromium for H5 snapshots |
 | `ARTIFACT_WORKBENCH_DRAWIO` | auto-detected | draw.io Desktop CLI (page export) |
 | `ARTIFACT_WORKBENCH_DRAWIO_APP` | same as `ARTIFACT_WORKBENCH_DRAWIO` | draw.io app for "Open in draw.io" |
@@ -189,15 +199,15 @@ See [SECURITY.md](SECURITY.md) for details and how to report vulnerabilities.
 - Native external editing requires LibreOffice / draw.io installed locally; non-macOS platforms are not end-to-end verified.
 - Feishu integration supports docx/wiki only and needs an app or local `lark-cli` authorization.
 - `.xlsx` is not taken over (Excel preview-only is not implemented).
-- Missing fonts only produce a warning; LibreOffice and PowerPoint layout can differ.
-- The repository is fairly large (~64 MB), mostly the ~42 MB draw.io vendor tree under `editor/`; `npm pack` is ~11.5 MB compressed / ~43 MB unpacked. This keeps the plugin offline-capable and installable as a single package; splitting the vendor assets into a separate package is future work.
+- Only the Western metric-compatible families (Carlito/Caladea) are bundled; Chinese fonts come from the system and Office and missing ones only produce a warning. LibreOffice and PowerPoint layout can still differ.
+- The repository is fairly large (~45 MB excluding `.git`): a ~41 MB draw.io vendor tree under `editor/` plus ~2.9 MB of metric-compatible fonts under `fonts/`; `npm pack` is ~12.5 MB compressed / ~45 MB unpacked. This keeps the plugin offline-capable and installable as a single package; splitting the vendor assets into a separate package is future work.
 
 ## Uninstall
 
 1. Disable or uninstall `dsh-artifact-workbench` from the DSH plugin page / `plugin_manager`.
 2. Optional cleanup: `$DSH_HOME/storages/dsh-artifact-workbench/` (cache, log, Feishu credentials).
 3. Optional cleanup: `<artifact>.workbench/` directories next to artifacts (annotations and edit history).
-4. The plugin writes no registry entries, installs no system services and changes no global DSH configuration.
+4. The plugin writes no registry entries, installs no system services and changes no global DSH configuration; the bundled fonts live inside the package and are never installed system-wide.
 
 ## Development and testing
 
@@ -221,7 +231,8 @@ Release steps: [PUBLISHING.md](PUBLISHING.md).
 ```
 index.js              Host half: /api/dsh-artifact-workbench/* routes (deck/slide/annotations/edit/history/undo/redo/open-native/source/feishu/health)
 client.js             Client half: sidebar renderer/body, browse/annotate/edit/auto-save, drawio iframe, H5 iframe, Feishu tab
-lib/render.mjs        LibreOffice Kit render queue, PDF/H5/diagram orchestration, external program detection
+lib/render.mjs        LibreOffice Kit render queue, render cache keys, PDF/H5/diagram orchestration, external program detection
+lib/fonts.mjs         bundled font files, platform/Office font directories, render cache fingerprint
 lib/artifacts/        adapter registry (pptx editable / pdf / html / diagram)
 lib/annotations.mjs   annotation sidecar schema v2, anchor repair, drawio cell annotations
 lib/edit-backend.mjs  edit backend abstraction + PPTX backend (python-pptx)

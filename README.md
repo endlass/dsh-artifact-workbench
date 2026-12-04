@@ -71,6 +71,7 @@ npm run check && npm run test:smoke   # 可选：先自检
 | 依赖 | 是否必需 | 用途 | 自动探测位置 |
 | --- | --- | --- | --- |
 | DSH 自带的 LibreOffice Kit | 必需（随 DSH 安装） | PPTX / PDF 页图渲染、inventory | `$DSH_RESOURCES/app.asar.unpacked/...` |
+| 内置字体 | 必需（随插件包） | Calibri / Cambria 的度量兼容替代（Carlito / Caladea），供 Kit 排版 | `fonts/`（安装包内，不装系统） |
 | python-pptx | 必需（随 DSH 运行时） | PPTX inventory / 编辑 op | DSH runtime python |
 | **draw.io Desktop** | 打开 `.drawio`/`.mmd` 时必需 | 页图导出（内嵌编辑器本身离线可用） | `/Applications/draw.io.app`、`/usr/bin/drawio`、`/snap/bin/drawio`、Windows 默认安装位置 |
 | **Chrome / Chromium** | 打开 `.html` 时必需 | H5 → PDF 快照（页数/缩略图） | `/Applications/Google Chrome.app`、`Chromium`、`Edge`、`google-chrome`、`chromium`、Windows 默认安装位置 |
@@ -78,6 +79,8 @@ npm run check && npm run test:smoke   # 可选：先自检
 | `lark-cli` | 可选 | 飞书文档/评论（P5 早期通道） | `~/.npm-global/bin`、`~/.local/bin`、`/usr/local/bin`、`/opt/homebrew/bin` |
 
 路径可以在**配置文件**或**环境变量**里显式指定（环境变量优先）。DSH 桌面 GUI 不继承 shell 环境变量，桌面用户建议用配置文件。
+
+字体不需要安装 LibreOffice：包内 `fonts/` 自带 Carlito（替代 Calibri）和 Caladea（替代 Cambria），转换时会连同系统字体、Microsoft Office 字体目录一起交给 Kit。中文按 Kit 默认映射匹配本机字体（宋体→Songti SC、微软雅黑→PingFang SC 等），缺字仍以「缺字体」角标提示。客户字体可放额外目录，用配置 `fonts` 或 `ARTIFACT_WORKBENCH_FONTS` 指过去。
 
 ### 配置文件
 
@@ -89,7 +92,8 @@ npm run check && npm run test:smoke   # 可选：先自检
   "drawio": "/Applications/draw.io.app/Contents/MacOS/draw.io",
   "libreoffice": "/Applications/LibreOffice.app",
   "larkCli": "/opt/homebrew/bin/lark-cli",
-  "python": "/path/to/python3"
+  "python": "/path/to/python3",
+  "fonts": "/path/to/extra/fonts"
 }
 ```
 
@@ -103,6 +107,7 @@ npm run check && npm run test:smoke   # 可选：先自检
 | `ARTIFACT_WORKBENCH_STORAGE` | `$DSH_HOME/storages/dsh-artifact-workbench` | 插件缓存/日志/凭据根目录 |
 | `DSH_RESOURCES` / `ARTIFACT_WORKBENCH_RESOURCES` | DSH 安装资源目录（自动探测） | LibreOffice Kit 所在根 |
 | `ARTIFACT_WORKBENCH_PYTHON` | DSH runtime python3 | python-pptx 解释器 |
+| `ARTIFACT_WORKBENCH_FONTS` | 未设置 | 额外字体目录（`path.delimiter` 分隔多个），排在包内字体之后 |
 | `ARTIFACT_WORKBENCH_CHROME` | 自动探测 | H5 快照用 Chrome/Chromium |
 | `ARTIFACT_WORKBENCH_DRAWIO` | 自动探测 | draw.io Desktop CLI（页图导出） |
 | `ARTIFACT_WORKBENCH_DRAWIO_APP` | 同 `ARTIFACT_WORKBENCH_DRAWIO` | draw.io 应用路径（「在 draw.io 中打开」） |
@@ -161,15 +166,15 @@ npm run check && npm run test:smoke   # 可选：先自检
 - 外部原生编辑需要本机安装 LibreOffice / draw.io；非 macOS 平台尚未实机验证。
 - 飞书集成仅支持 docx/wiki；需要自备应用或本机 `lark-cli` 授权。
 - 不接管 `.xlsx`（Excel 只预览场景未实现）。
-- 缺字体时只告警不失败；LibreOffice 与 PowerPoint 存在版式差异。
-- 仓库体积较大（约 64 MB），其中 `editor/` 是 ~42 MB 的 draw.io vendor；`npm pack` 约 11.5 MB（压缩后）/ ~43 MB（解包）。这样做是为了离线可用与单包安装，暂不拆分为独立资源包。
+- 包内只带西文度量兼容字体（Carlito/Caladea）；中文靠系统与 Office 字体匹配，缺字只告警不失败。LibreOffice 与 PowerPoint 仍存在版式差异。
+- 仓库体积较大（约 45 MB，不含 `.git`），其中 `editor/` 是 ~41 MB 的 draw.io vendor、`fonts/` 是 ~2.9 MB 的度量兼容字体；`npm pack` 约 12.5 MB（压缩后）/ ~45 MB（解包）。这样做是为了离线可用与单包安装，暂不拆分为独立资源包。
 
 ## 卸载
 
 1. DSH 插件页 / `plugin_manager` 停用或卸载 `dsh-artifact-workbench`。
 2. 可选清理：`$DSH_HOME/storages/dsh-artifact-workbench/`（缓存、日志、飞书凭据）。
 3. 可选清理各交付物旁的 `<交付物>.workbench/` 目录（批注与编辑历史）。
-4. 插件不写注册表、不装系统服务、不改任何 DSH 全局配置。
+4. 插件不写注册表、不装系统服务、不改任何 DSH 全局配置；字体只随包存在，不安装到系统。
 
 ## 开发与测试
 
@@ -189,7 +194,8 @@ CI 与发布流程见 [PUBLISHING.md](PUBLISHING.md)。
 ```
 index.js              Host 半：/api/dsh-artifact-workbench/* 路由（deck/slide/annotations/edit/history/undo/redo/open-native/source/feishu/health）
 client.js             Client 半：右侧栏 renderer/body、浏览/批注/编辑/自动保存/drawio iframe/H5 iframe/飞书 tab
-lib/render.mjs        LibreOffice Kit 渲染队列、PDF/H5/diagram 编排、外部程序探测
+lib/render.mjs        LibreOffice Kit 渲染队列、渲染缓存键、PDF/H5/diagram 编排、外部程序探测
+lib/fonts.mjs         包内字体、系统/Office 字体目录、渲染缓存字体指纹
 lib/artifacts/        adapter registry（pptx 可编辑 / pdf / html / diagram）
 lib/annotations.mjs   批注侧车 schema v2、锚点修复、drawio cell 批注
 lib/edit-backend.mjs  编辑后端抽象 + PPTX 后端（python-pptx）

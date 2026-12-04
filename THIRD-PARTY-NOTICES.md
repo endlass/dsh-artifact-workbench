@@ -87,6 +87,26 @@ A number of these are statically merged into the draw.io bundles
 `editor/js/viewer*.min.js`); they are executed from those bundles. The full
 per-component copyright lines are in `licenses/README.md`.
 
+### 3.3 Bundled fonts (`fonts/`)
+
+Redistributed unmodified so Office decks render without a LibreOffice
+installation. Provenance and hashes: `fonts/README.md`.
+
+| Component | Styles | License | Location |
+| --- | --- | --- | --- |
+| Carlito (metric-compatible substitute for Calibri) | Regular, Bold, Italic, BoldItalic | OFL-1.1 (`licenses/OFL-1.1.txt`) | `fonts/Carlito-*.ttf` |
+| Caladea (metric-compatible substitute for Cambria) | Regular, Bold, Italic, BoldItalic | Apache-2.0 (`licenses/apache-2.0.txt`) | `fonts/Caladea-*.ttf` |
+
+Copyright lines:
+
+- Carlito — Copyright (c) 2010-2013 by tyPoland Łukasz Dziedzic
+  (<http://www.typoland.com/>) with Reserved Font Name "Carlito". The files are
+  not modified, so the reserved name is retained.
+- Caladea — Copyright (c) 2012 Huerta Tipográfica.
+
+Neither family is renamed or altered; the Chinese document fonts are **not**
+bundled (they are resolved from the local system or Microsoft Office).
+
 ## 4. draw.io additional terms for icons and stencil libraries
 
 Reproduced from the draw.io project (also shipped in

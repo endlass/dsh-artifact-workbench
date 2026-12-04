@@ -19,7 +19,7 @@ and the draw.io icon/stencil additional terms). Nothing under
 | `zlib.txt` | zlib License (pako's second license) |
 | `epl-2.0.txt` | Eclipse Public License 2.0 (ELK) |
 | `cc-by-4.0.txt` | Creative Commons Attribution 4.0 (draw.io diagram templates) |
-| `OFL-1.1.txt` | SIL Open Font License 1.1 (Architects Daughter font) |
+| `OFL-1.1.txt` | SIL Open Font License 1.1 (Carlito and Architects Daughter fonts) |
 
 ## Component index
 
@@ -62,6 +62,8 @@ copyright line is listed here because MIT requires it to be reproduced.
 | draw.io diagram templates | 31.4.5 | CC-BY-4.0 | `editor/templates/` | `cc-by-4.0.txt` (+ `editor/templates/ATTRIBUTION.md`) | Copyright (c) JGraph Holdings Ltd and draw.io AG (draw.io project) |
 | draw.io branding images and third-party logos | 31.4.5 | see `THIRD-PARTY-NOTICES.md` §Trademarks | `editor/images/` | — | Trademarks of their respective owners; draw.io is a registered EU trademark (#018062448) of draw.io Ltd |
 | Architects Daughter font | 1.003 (draw.io 31.4.5 copy) | OFL-1.1 | `editor/styles/fonts/ArchitectsDaughter-Regular.ttf` | `OFL-1.1.txt` | Copyright (c) 2010, Kimberly Geswein (kimberlygeswein.com) |
+| Carlito (Calibri metric substitute) | LibreOffice 25.x build; hashes in `fonts/README.md` | OFL-1.1 | `fonts/Carlito-{Regular,Bold,Italic,BoldItalic}.ttf` | `OFL-1.1.txt` | Copyright (c) 2010-2013 by tyPoland Łukasz Dziedzic with Reserved Font Name "Carlito" |
+| Caladea (Cambria metric substitute) | LibreOffice 25.x build; hashes in `fonts/README.md` | Apache-2.0 | `fonts/Caladea-{Regular,Bold,Italic,BoldItalic}.ttf` | `apache-2.0.txt` | Copyright (c) 2012 Huerta Tipográfica |
 | python-pptx (runtime, not distributed) | DSH runtime Python | MIT | not in this package; imported at runtime from the DSH runtime | `mit.txt` | Copyright (c) 2013 Steve Canny and python-pptx contributors |
 | DSH LibreOffice Kit (runtime peer, not distributed) | ships with DSH | MPL-2.0 | not in this package | see upstream | Copyright (c) 2026 DeepSeek |
 | React (host peer, not bundled) | host DSH client | MIT | not in this package | see upstream | Copyright (c) Meta Platforms, Inc. and affiliates |

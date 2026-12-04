@@ -13,6 +13,7 @@ npm dependency is required.
 | Requirement | Why | Env override |
 | --- | --- | --- |
 | `@deepseek-ai/libreoffice-kit` from the installed DSH desktop app | PPTX/PDF page rendering + inventory (`inventory.py`) | `DSH_RESOURCES` / `ARTIFACT_WORKBENCH_RESOURCES` |
+| Bundled `fonts/` (Carlito, Caladea) | Western metric-compatible substitution in every render | — (ships with the repo) |
 | python-pptx in the DSH runtime Python | PPTX inventory and structured edit ops | `ARTIFACT_WORKBENCH_PYTHON` |
 | LibreOffice.app (macOS) / libreoffice (other) | only `open-native` dry-run tests; not needed by the rest | `ARTIFACT_WORKBENCH_LIBREOFFICE` |
 | draw.io Desktop | `.drawio`/`.mmd` page rendering (`diagram-smoke`, `source-http`) | `ARTIFACT_WORKBENCH_DRAWIO` |
@@ -32,6 +33,7 @@ Tests write only to OS temp directories and the plugin storage root
 
 | Test | CI smoke | Needs |
 | --- | --- | --- |
+| `fonts.mjs` | ✅ | — |
 | `editor-assets.mjs` | ✅ | — |
 | `drawio-annotations.mjs` | ✅ | — |
 | `html-artifact.mjs` | ✅ | — |
@@ -39,6 +41,7 @@ Tests write only to OS temp directories and the plugin storage root
 | `feishu-oauth.mjs` | ✅ | — |
 | `p0-regression.mjs` | ✅ | — |
 | `history-immutable.mjs` | ✅ | deck fixture |
+| `fonts-kit.mjs` | — | DSH LibreOffice Kit |
 | `host-smoke.mjs` | — | DSH LibreOffice Kit + python-pptx |
 | `annotation-multi.mjs` | — | DSH LibreOffice Kit |
 | `annotation-concurrency.mjs` | — | DSH LibreOffice Kit |

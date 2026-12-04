@@ -48,6 +48,25 @@ append is removed:
       hash-pinned source statement.
 - [x] Internal `CLAUDE.md` development notes removed from the vendored tree.
 
+## Bundled fonts (unreleased, 2026-12-04)
+
+`fonts/` now redistributes eight TTFs (≈2.9 MB) so Office decks render without a
+LibreOffice installation:
+
+- **Carlito** — SIL OFL-1.1, Copyright (c) 2010-2013 tyPoland Łukasz Dziedzic
+  with Reserved Font Name "Carlito". Files are redistributed **unmodified**, so
+  the reserved name is not used for a modified version. `licenses/OFL-1.1.txt`
+  and the copyright line are shipped.
+- **Caladea** — Apache-2.0, Copyright (c) 2012 Huerta Tipográfica.
+  `licenses/apache-2.0.txt` is shipped and the attribution is in
+  `THIRD-PARTY-NOTICES.md` §3.3.
+
+Both are permissive and impose no source-availability obligation; neither is
+linked against the plugin code. The file hashes are recorded in
+`fonts/README.md`, and `test/fonts.mjs` fails if a family name no longer
+matches, which also catches an accidental licence/attribution mismatch after a
+refresh.
+
 ## Open items
 
 | # | Item | Severity | Status / next action |
