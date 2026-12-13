@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased — 2026-12-13
+
+**Annotation anchors no longer bind to a reused shape id (P0).** When the
+annotated shape moved to a new id and another object reused the old one, repair
+trusted `shapeId` alone: the annotation silently rebound to the wrong shape and
+`anchor.textSha1` was overwritten while `repaired=0, orphaned=0`. Identity is now
+verified before an id hit is accepted — a unique same-slide shape still holding
+the old `textSha1` wins (`how: text-sha1-over-reused-id`); otherwise the
+annotation becomes `orphaned` with `reanchorCandidates`, and
+`anchor.textSha1/shapeName/bboxEmu` are left untouched. An in-place text edit
+(same name, same geometry, no other holder of the old sha) stays bound
+(`how: shape-id-text-updated`), and a cleared shape orphans the annotation.
+Cross-slide or ambiguous old-text hits only produce candidates; they never
+auto-rebind. `test/annotation-identity.mjs` locks the 13-case matrix.
+
 ## Unreleased — 2026-12-04
 
 **Fine-tuning opens the user's own app.** "Open in LibreOffice" is now

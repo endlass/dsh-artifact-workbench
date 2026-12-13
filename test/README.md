@@ -42,6 +42,7 @@ Tests write only to OS temp directories and the plugin storage root
 | `feishu-oauth.mjs` | ✅ | — |
 | `p0-regression.mjs` | ✅ | — |
 | `history-immutable.mjs` | ✅ | deck fixture |
+| `annotation-identity.mjs` | ✅ | — (pure `repairAnnotations` matrix) |
 | `fonts-kit.mjs` | — | LibreOffice Kit |
 | `host-smoke.mjs` | — | LibreOffice Kit + python-pptx |
 | `annotation-multi.mjs` | — | LibreOffice Kit |
