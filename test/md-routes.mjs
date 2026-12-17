@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -377,6 +377,21 @@ try {
   assert.equal(svgView.body.images[0].reason, 'unsupported-image-type');
   ok('md/image serves only workspace-local PNG/JPEG/WebP via assetId with nosniff/no-store; external & SVG placeholders');
 
+  // Image source boundary: relative traversal, absolute paths, hidden dirs and symlinks all become placeholders.
+  await writeFile(join(work, 'outside.png'), png);
+  const travDoc = join(workspace, 'traversal.md');
+  await symlink(join(workspace, 'assets', 'pixel.png'), join(workspace, 'assets', 'link.png'));
+  await writeFile(travDoc, '# trav\n\n![up](../outside.png) ![abs](/etc/hosts) ![hidden](.workbench/a.png) ![sym](assets/link.png)\n', 'utf8');
+  const trav = await call('GET', '/md/document', undefined, { sessionId, path: travDoc });
+  assert.equal(trav.status, 200);
+  assert.equal(trav.body.images.length, 4);
+  assert.equal(trav.body.images.every((i) => i.status === 'placeholder'), true, JSON.stringify(trav.body.images));
+  assert.equal(trav.body.images[0].reason, 'rejected-source');
+  assert.equal(trav.body.images[1].reason, 'rejected-source');
+  assert.equal(trav.body.images[2].reason, 'rejected-source');
+  assert.equal(trav.body.images[3].reason, 'missing-or-symlink');
+  assert.equal(trav.body.images.some((i) => i.assetId), false);
+  ok('image sources reject ../ traversal, absolute paths, hidden .workbench and symlinks');
   console.log(`ALL MD STATE/ROUTE TESTS PASSED (${passed} groups)`);
 } finally {
   await rm(work, { recursive: true, force: true });
