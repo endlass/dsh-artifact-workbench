@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased — 2026-12-17
+
+**Related-shape anchors verify identity before accepting a shape id (B-01).**
+`repairAnnotations` checked only the primary `anchor.textSha1`; after a repair it
+still refreshed `anchor.relatedShapes` / `anchor.shapeIds` by the old ids.  A
+single-shape annotation whose primary moved 7→12 while another object reused id
+7 kept `shapeIds:[7]` and pointed `relatedShapes[0]` at the unrelated object;
+a multi-shape annotation whose related shape was reused by another object
+changed `relatedShapes` silently with `repaired=0, orphaned=0`.  Every related
+shape summary now goes through the same identity check as the primary anchor
+(same matched slide only): a unique holder of the old text relocates, an
+in-place text edit stays bound, and an ambiguous/reused/vanished identity
+orphans the whole annotation with its original fingerprints, `candidates` and
+history reason `related-*` intact.  `test/annotation-identity.mjs` grows from
+13 to 17 cases using real `makeAnnotation` anchors.
+
 ## Unreleased — 2026-12-13
 
 **Annotation anchors no longer bind to a reused shape id (P0).** When the

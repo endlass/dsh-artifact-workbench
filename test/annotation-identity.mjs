@@ -11,7 +11,7 @@
  */
 import assert from 'node:assert/strict';
 
-import { repairAnnotations } from '../lib/annotations.mjs';
+import { makeAnnotation, repairAnnotations } from '../lib/annotations.mjs';
 
 const shape = (shapeId, name, textSha1, left, top, width = 250, height = 80) => ({
   shapeId, name, textSha1, left, top, width, height,
@@ -211,6 +211,83 @@ check('13. 文本未变：行为不变（不误报失锚）', () => {
   assert.equal(report.repaired, 0);
   assert.equal(report.orphaned, 0);
   assert.equal(item.reanchorCandidates, undefined);
+});
+
+const realAnnotation = (shapes, shapeIds) => makeAnnotation({
+  inventory: inventory([slide(256, 0, shapes)]),
+  payload: { slideIndex: 0, shapeIds, body: '关联形状身份回归' },
+  author: { name: 'gate0' },
+  sha: 'deck-before',
+});
+
+check('14. 真实单形状批注：主锚 7→12 被复用，shapeIds/relatedShapes 必须一起跟到 12', () => {
+  const annotation = realAnnotation([
+    shape(7, '预算', 'budget', 100, 200),
+    shape(2, '说明', 'note', 400, 300),
+  ], [7]);
+  const { item, report } = repair(annotation, [slide(256, 0, [
+    shape(7, '截止日期', 'due', 700, 600),
+    shape(12, '预算', 'budget', 100, 200),
+    shape(2, '说明', 'note', 400, 300),
+  ])]);
+  assert.equal(item.status, 'open');
+  assert.equal(item.anchor.shapeId, 12);
+  assert.deepEqual(item.anchor.shapeIds, [12], 'shapeIds 不能留在被复用的旧 7');
+  assert.deepEqual(
+    item.anchor.relatedShapes.map((entry) => [entry.shapeId, entry.name, entry.textSha1]),
+    [[12, '预算', 'budget']],
+    'relatedShapes 不能指向「截止日期」',
+  );
+  assert.equal(report.repaired, 1);
+  assert.equal(report.orphaned, 0);
+});
+
+check('15. 多形状批注：关联形状 1 被「截止日期」复用 → 整条失锚且保留旧指纹', () => {
+  const annotation = realAnnotation([
+    shape(1, '预算', 'budget', 100, 200),
+    shape(2, '说明', 'note', 400, 300),
+  ], [1, 2]);
+  const beforeAnchor = JSON.parse(JSON.stringify(annotation.anchor));
+  const { item, report } = repair(annotation, [slide(256, 0, [
+    shape(1, '截止日期', 'due', 700, 600),
+    shape(2, '说明', 'note', 400, 300),
+  ])]);
+  assert.equal(item.status, 'orphaned');
+  assert.equal(report.orphaned, 1);
+  assert.equal(report.repaired, 0);
+  assert.deepEqual(item.anchor, beforeAnchor, '失锚时 origin 指纹（含 relatedShapes/shapeIds）逐字段不变');
+  assert.equal(item.history.at(-1).reason, 'related-id-reused-with-strong-conflict');
+  assert.deepEqual(item.reanchorCandidates.map((entry) => entry.shapeId), [1]);
+});
+
+check('16. 多形状批注：关联形状正常换 ID（同名唯一）仍可跟随', () => {
+  const annotation = realAnnotation([
+    shape(1, '预算', 'budget', 100, 200),
+    shape(2, '说明', 'note', 400, 300),
+  ], [1, 2]);
+  const { item, report } = repair(annotation, [slide(256, 0, [
+    shape(13, '预算', 'budget', 100, 200),
+    shape(2, '说明', 'note', 400, 300),
+  ])]);
+  assert.equal(item.status, 'open');
+  assert.equal(report.orphaned, 0);
+  assert.deepEqual(item.anchor.shapeIds, [13, 2]);
+  assert.deepEqual(item.anchor.relatedShapes.map((entry) => entry.shapeId), [13, 2]);
+});
+
+check('17. 多形状批注：关联形状原地改字（同名同几何、无旧指纹持有者）保持绑定', () => {
+  const annotation = realAnnotation([
+    shape(1, '预算', 'budget', 100, 200),
+    shape(2, '说明', 'note', 400, 300),
+  ], [1, 2]);
+  const { item, report } = repair(annotation, [slide(256, 0, [
+    shape(1, '预算', 'budget-v2', 100, 200),
+    shape(2, '说明', 'note', 400, 300),
+  ])]);
+  assert.equal(item.status, 'open');
+  assert.equal(report.orphaned, 0);
+  assert.equal(item.anchor.relatedShapes[0].textSha1, 'budget-v2');
+  assert.deepEqual(item.anchor.shapeIds, [1, 2]);
 });
 
 console.log(`ALL ANNOTATION IDENTITY TESTS PASSED (${cases} cases)`);
