@@ -1,7 +1,7 @@
 # Tests
 
-Every test is a plain `node` script (`node test/<name>.mjs`); no test runner or
-npm dependency is required.
+Every test is a plain `node` script (`node test/<name>.mjs`); no test runner is
+required. Pure tests need the locked devDependencies from `npm ci` (markdown-it).
 
 - `npm run check` — syntax-check every hand-written JS file.
 - `npm run test:smoke` — the dependency-free subset that also runs in CI.
@@ -43,6 +43,7 @@ Tests write only to OS temp directories and the plugin storage root
 | `p0-regression.mjs` | ✅ | — |
 | `history-immutable.mjs` | ✅ | deck fixture |
 | `annotation-identity.mjs` | ✅ | — (pure `repairAnnotations` matrix) |
+| `md-text-quote.mjs` | ✅ | devDependencies from `npm ci` (`markdown-it@15.1.0`) |
 | `fonts-kit.mjs` | — | LibreOffice Kit |
 | `host-smoke.mjs` | — | LibreOffice Kit + python-pptx |
 | `annotation-multi.mjs` | — | LibreOffice Kit |
