@@ -245,4 +245,15 @@ await check('15. bidirectional map: block-local codepoint ↔ global T ↔ UTF-1
   assert.equal(o.segments[0].localEnd, 2);
 });
 
+await check('16. inline runs flatten to T exactly and preserve safe formatting marks', async () => {
+  const p = (await projectMarkdown(bytes('前缀**粗体**后 [链接](https://e.test) 与 `code` &amp; 完\n'))).projection;
+  const block = p.blocks[0];
+  assert.equal(block.inlineRuns.map((run) => run.text).join(''), block.text);
+  assert.equal(block.text, '前缀粗体后 链接 与 code & 完');
+  assert.equal(block.inlineRuns.some((run) => run.marks.includes('strong') && run.text.includes('粗体')), true);
+  assert.equal(block.inlineRuns.some((run) => run.marks.includes('link') && run.text === '链接'), true);
+  assert.equal(block.inlineRuns.some((run) => run.code === true && run.text === 'code'), true);
+  assert.equal(block.inlineRuns.some((run) => run.text.includes('http')), false);
+});
+
 console.log(`ALL md-text-quote TESTS PASSED (${cases} cases)`);

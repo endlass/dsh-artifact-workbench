@@ -145,11 +145,24 @@ function linesOf(map) {
 function inlineFlatten(inlineToken) {
   const parts = [];
   const objects = [];
+  const runs = [];
+  const marks = [];
   let length = 0;
-  const append = (text) => {
+  const appendRun = (text, code) => {
     if (!text) return;
     parts.push(text);
     length += codePointLength(text);
+    const link = [...marks].reverse().find((mark) => mark.type === 'link');
+    const run = { text, marks: marks.map((mark) => mark.type) };
+    if (code) run.code = true;
+    if (link && link.href) run.href = link.href;
+    const previous = runs[runs.length - 1];
+    if (previous && !code && !previous.code
+      && previous.marks.join(',') === run.marks.join(',') && (previous.href || '') === (run.href || '')) {
+      previous.text += text;
+    } else {
+      runs.push(run);
+    }
   };
   if (inlineToken && inlineToken.type !== 'inline') {
     throw new TextQuoteError('projection-error', 'expected inline token');
@@ -158,33 +171,46 @@ function inlineFlatten(inlineToken) {
     switch (token.type) {
       case 'text':
       case 'text_special':
-      case 'code_inline':
       case 'html_inline':
-        append(token.content || '');
+        appendRun(token.content || '', false);
+        break;
+      case 'code_inline':
+        appendRun(token.content || '', true);
         break;
       case 'softbreak':
-        append(' ');
+        appendRun(' ', false);
         break;
       case 'hardbreak':
-        append('\n');
+        appendRun('\n', false);
         break;
       case 'image':
         objects.push({ at: length, objectKind: 'image', source: token.attrGet ? token.attrGet('src') : null });
         break;
       case 'em_open':
-      case 'em_close':
+        marks.push({ type: 'em' });
+        break;
       case 'strong_open':
-      case 'strong_close':
+        marks.push({ type: 'strong' });
+        break;
       case 's_open':
+        marks.push({ type: 's' });
+        break;
+      case 'link_open': {
+        const href = token.attrGet ? token.attrGet('href') : null;
+        marks.push({ type: 'link', href });
+        break;
+      }
+      case 'em_close':
+      case 'strong_close':
       case 's_close':
-      case 'link_open':
       case 'link_close':
+        marks.pop();
         break;
       default:
         throw new TextQuoteError('projection-error', `unsupported inline token: ${token.type}`);
     }
   }
-  return { text: parts.join(''), objects };
+  return { text: parts.join(''), objects, runs };
 }
 
 function pushBlock(units, block) {
@@ -213,7 +239,7 @@ function scanTokens(tokens) {
         const level = Number(String(token.tag || 'h1').slice(1)) || 1;
         pushBlock(units, {
           blockType: 'heading', text: flat.text, sourceLines: linesOf(token.map),
-          heading: { level }, objects: flat.objects,
+          heading: { level }, objects: flat.objects, inlineRuns: flat.runs,
         });
         i += 3;
         break;
@@ -233,7 +259,7 @@ function scanTokens(tokens) {
         } else {
           pushBlock(units, {
             blockType: listItemDepth > 0 ? 'list_item_paragraph' : 'paragraph',
-            text: flat.text, sourceLines, objects: flat.objects,
+            text: flat.text, sourceLines, objects: flat.objects, inlineRuns: flat.runs,
           });
         }
         i += 3;
@@ -260,7 +286,7 @@ function scanTokens(tokens) {
       case 'code_block': {
         const info = String(token.info || '').trim().split(/\s+/)[0].toLowerCase();
         if (token.type === 'fence' && info === 'mermaid') {
-          units.push({ unit: 'opaque', objectKind: 'mermaid_fence', sourceLines: linesOf(token.map) });
+          units.push({ unit: 'opaque', objectKind: 'mermaid_fence', content: token.content || '', sourceLines: linesOf(token.map) });
         } else {
           pushBlock(units, {
             blockType: 'code_block', text: token.content || '',
@@ -293,7 +319,7 @@ function scanTokens(tokens) {
             const flat = inlineFlatten(inline);
             pushBlock(units, {
               blockType: 'table_cell', text: flat.text, sourceLines: linesOf(rowMap),
-              cell: { row, col }, tableIndex, objects: flat.objects,
+              cell: { row, col }, tableIndex, objects: flat.objects, inlineRuns: flat.runs,
             });
           }
           j += 1;
@@ -370,7 +396,8 @@ export async function projectMarkdown(rawBytes) {
   for (const unit of scanned.units) {
     if (unit.unit === 'opaque') {
       const id = `o${objects.length}`;
-      objects.push({ id, objectKind: unit.objectKind, at, source: unit.source ?? null, sourceLines: unit.sourceLines || null });
+      objects.push({ id, objectKind: unit.objectKind, at, source: unit.source ?? null,
+        ...(unit.content !== undefined ? { content: unit.content } : {}), sourceLines: unit.sourceLines || null });
       boundaries.push({ at, kind: 'opaque', blockId: id, objectKind: unit.objectKind });
       continue;
     }
