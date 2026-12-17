@@ -20,6 +20,8 @@ and the draw.io icon/stencil additional terms). Nothing under
 | `epl-2.0.txt` | Eclipse Public License 2.0 (ELK) |
 | `cc-by-4.0.txt` | Creative Commons Attribution 4.0 (draw.io diagram templates) |
 | `OFL-1.1.txt` | SIL Open Font License 1.1 (Carlito and Architects Daughter fonts) |
+| `bsd-2-clause.txt` | BSD 2-Clause (entities; full text incl. upstream copyright line) |
+| `psf-2.0.txt` | Python Software Foundation License 2.0 (argparse) |
 
 ## Component index
 
@@ -67,6 +69,24 @@ copyright line is listed here because MIT requires it to be reproduced.
 | python-pptx (runtime, not distributed) | DSH runtime Python | MIT | not in this package; imported at runtime from the DSH runtime | `mit.txt` | Copyright (c) 2013 Steve Canny and python-pptx contributors |
 | DSH LibreOffice Kit (runtime peer, not distributed) | ships with DSH | MPL-2.0 | not in this package | see upstream | Copyright (c) 2026 DeepSeek |
 | React (host peer, not bundled) | host DSH client | MIT | not in this package | see upstream | Copyright (c) Meta Platforms, Inc. and affiliates |
+
+## Client build-time / bundled dependencies (Gate 1a)
+
+`npm run build:client` bundles these packages into the root `client.js` via
+`esbuild@0.28.2` (build-time only, not runtime-heavy).  Their license texts are
+in this directory; the esbuild metafile is checked by `scripts/check-licenses.mjs`.
+
+| Component | Version | License | Location | Text | Copyright line(s) |
+| --- | --- | --- | --- | --- | --- |
+| markdown-it | 15.1.0 | MIT | bundled in `client.js` | `mit.txt` | Copyright (c) 2014 Vitaly Puzrin, Alex Kocharin |
+| entities | 8.1.0 | BSD-2-Clause | bundled in `client.js` (via markdown-it) | `bsd-2-clause.txt` | Copyright (c) Felix Böhm |
+| linkify-it | 6.1.2 | MIT | bundled in `client.js` | `mit.txt` | Copyright (c) 2015 Vitaly Puzrin |
+| mdurl | 2.1.0 | MIT | bundled in `client.js` | `mit.txt` | Copyright (c) 2015 Vitaly Puzrin, Alex Kocharin |
+| punycode.js | 2.3.1 | MIT | bundled in `client.js` | `mit.txt` | Copyright Mathias Bynens |
+| uc.micro | 3.0.0 | MIT | bundled in `client.js` | `mit.txt` | Copyright Mathias Bynens |
+| argparse | 3.0.4 | PSF-2.0 | lockfile dependency of markdown-it; CLI-only, not in browser bundle per metafile | `psf-2.0.txt` | Python Software Foundation |
+| esbuild | 0.28.2 | MIT | build tool only (not in client bundle) | `mit.txt` | Copyright (c) 2020 Evan Wallace |
+| @esbuild/darwin-arm64 | 0.28.2 | MIT | optional native esbuild binary (current host; not distributed in package) | package `license` field; upstream ships no LICENSE file | — |
 
 ## Notes
 

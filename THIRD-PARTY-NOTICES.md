@@ -107,6 +107,18 @@ Copyright lines:
 Neither family is renamed or altered; the Chinese document fonts are **not**
 bundled (they are resolved from the local system or Microsoft Office).
 
+### 3.4 Client build-time / bundled dependencies (Gate 1a)
+
+The deterministic Client build (`scripts/build-client.mjs`, esbuild 0.28.2, all
+`devDependencies`, lockfile at `package-lock.json`) statically bundles:
+`markdown-it@15.1.0` (MIT), `entities@8.1.0` (BSD-2-Clause), `linkify-it@6.1.2`
+(MIT), `mdurl@2.1.0` (MIT), `punycode.js@2.3.1` (MIT), `uc.micro@3.0.0` (MIT).
+`argparse@3.0.4` (PSF-2.0) is a lockfile dependency of markdown-it but is not
+included in the browser bundle (esbuild metafile). `esbuild@0.28.2` (MIT) and
+its optional platform binary are build tools, not distributed in the package.
+`scripts/check-licenses.mjs` checks the allowlist, SHA-512 lock integrity,
+bundled-package license files and this notice/index.
+
 ## 4. draw.io additional terms for icons and stencil libraries
 
 Reproduced from the draw.io project (also shipped in

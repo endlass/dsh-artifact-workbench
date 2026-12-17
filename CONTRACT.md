@@ -3,6 +3,8 @@
 > **历史里程碑文档（已归档）**：本文写于对应里程碑开发期，用于并行开发者交接；文中的
 > 「Lead / Client 分工」「只改某个文件」等协作约束仅对当时有效，实现细节可能已演进。
 > 当前行为以 [README.md](README.md)、[SECURITY.md](SECURITY.md) 与代码为准。
+>
+> **2026-12-17 — BUILD-CONTRACT.md 取代本文旧约束**：`BUILD-CONTRACT.md`（Gate 1a / B-1）替代本文件 §2 中「只修改 client.js」「无构建步骤」「不新增 npm 依赖」等第 7、17–18、30 行约束；旧 8,042 行组件已等价迁入 `src/client/legacy/workbench.js`，根 `client.js` 为 `scripts/build-client.mjs` 的生成产物。本文其余内容仅作历史里程碑记录。
 
 本文件是 Lead 与 Client UI 实现者之间的契约。**只允许修改 `client.js`**；`index.js`、`lib/**`、`package.json`、locale 文件由 Lead 维护。
 

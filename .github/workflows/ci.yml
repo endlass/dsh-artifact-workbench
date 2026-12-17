@@ -1,13 +1,14 @@
 name: CI
 
-# What runs here
-#   - syntax check for all hand-written JS              (npm run check)
-#   - the dependency-free test subset                   (npm run test:smoke)
-#   - package manifest sanity + pack size report        (npm pack --dry-run)
+# What runs here (Gate 1a, BUILD-CONTRACT B-1.3)
+#   - locked install + deterministic client build + build drift check
+#   - syntax check for every hand-written JS (incl. src/)
+#   - license/integrity/metafile gate for client build dependencies
+#   - Node-zlib gzip budget gate (v2.1 §2.6)
+#   - the dependency-free test subset + package manifest sanity
 #
-# The remaining tests exercise real local programs (LibreOffice Kit bundled with
-# the DSH desktop app, LibreOffice/draw.io/Chrome, python-pptx fixtures) and are
-# therefore not run on hosted runners. See test/README.md for the full matrix.
+# Tests needing a real DSH desktop app or local programs run on the macOS host
+# (test/README.md); the Windows target is the Gate 1b hard gate.
 
 on:
   push:
@@ -40,8 +41,27 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
+      - name: Install lockfile dependencies
+        run: npm ci
+
+      - name: Build client and check deterministic output
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run build:client
+          git diff --exit-code -- client.js
+          cp client.js /tmp/client-first-build.js
+          npm run build:client
+          cmp client.js /tmp/client-first-build.js
+
       - name: Syntax check
         run: npm run check
+
+      - name: License and dependency gate
+        run: npm run check:licenses
+
+      - name: Client gzip budget gate
+        run: npm run measure:client
 
       - name: Smoke tests (no DSH / external programs needed)
         run: npm run test:smoke
@@ -57,11 +77,14 @@ jobs:
             const names = new Set(pack.files.map((file) => file.path));
             const required = [
               "LICENSE",
+              "BUILD-CONTRACT.md",
               "THIRD-PARTY-NOTICES.md",
               "SECURITY.md",
               "index.js",
               "client.js",
               "cordis.patch.yml",
+              "src/client/index.js",
+              "src/client/legacy/workbench.js",
               "locale/zh.json",
               "locale/en.json",
               "editor/index.html",

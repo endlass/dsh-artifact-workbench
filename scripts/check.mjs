@@ -35,6 +35,7 @@ function walk(dir) {
 const files = [
   join(ROOT, 'index.js'),
   join(ROOT, 'client.js'),
+  ...walk(join(ROOT, 'src')),
   ...walk(join(ROOT, 'lib')),
   ...walk(join(ROOT, 'test')),
   ...walk(join(ROOT, 'scripts')),

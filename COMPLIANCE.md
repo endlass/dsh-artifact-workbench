@@ -96,3 +96,18 @@ refresh.
   remediation plan
 - `reports/artifact-workbench-license-removal-libavoid.md` — this removal
   (build provenance, byte range, verification commands)
+
+## Client build dependencies added for Gate 1a (2026-12-17)
+
+- [x] `markdown-it@15.1.0` (MIT) and its in-bundle transitive packages
+      (`entities` BSD-2-Clause; `linkify-it`, `uc.micro`, `mdurl`, `punycode.js`
+      MIT) are declared as `devDependencies`; bundled license texts are in
+      `licenses/bsd-2-clause.txt` and `licenses/mit.txt`.
+- [x] `argparse@3.0.4` (PSF-2.0) is CLI-only in the lockfile, not in the
+      esbuild browser bundle (metafile); text added at
+      `licenses/psf-2.0.txt`.
+- [x] `esbuild@0.28.2` (MIT) is build-time only. `scripts/check-licenses.mjs`
+      enforces the allowlist, SHA-512 `integrity` in `package-lock.json` and
+      the bundled-package notice index; `scripts/measure-client-gzip.mjs`
+      enforces the v2.1 §2.6 Node-zlib budget gate.
+
