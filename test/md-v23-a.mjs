@@ -17,7 +17,7 @@ await mkdir(workspace, { recursive: true });
 
 const store = await import('../lib/markdown/store.mjs');
 const projection = await import('../src/client/markdown/projection.js');
-const { buildReviewMessage } = await import('../src/client/markdown/index.js');
+const { buildReviewMessage, createMarkdownModule } = await import('../src/client/markdown/index.js');
 const { deriveReviewState, hasPromptAcceptance } = await import('../src/client/markdown/review-state.js');
 const { apply } = await import('../index.js');
 
@@ -591,10 +591,59 @@ try {
     assert.ok(source.includes('navigator.clipboard.writeText(c.exact)'), 'copy must use the frozen T slice, not Selection.toString()');
     assert.ok(source.includes('if (typeof navigator') || source.includes("typeof navigator.clipboard.writeText"));
     assert.equal(source.includes('mark[data-annotation-id="${'), false, 'no arbitrary ID interpolation into CSS selector');
+    // Renderer must never dereference state.data before loading/error guards (regression: blank immersive view).
+    const loadingGuardAt = source.indexOf("if (state.phase === 'loading')");
+    const errorGuardAt = source.indexOf("if (state.phase === 'error')");
+    const renderDataAt = source.indexOf('const data = state.data;', loadingGuardAt);
+    assert.ok(loadingGuardAt > 0 && errorGuardAt > loadingGuardAt && renderDataAt > errorGuardAt);
     assert.ok(source.includes('function openContextFromExplicitSelection()'));
     assert.ok(source.includes("'data-md-action': 'add-from-selection'"));
     assert.ok(source.includes('fragmentIndexRef.current[id]'));
     assert.ok(source.includes('buildFragmentIndex(slices)'));
+    // Minimal React hook shim: render the actual MarkdownBody in loading phase.
+    // This is the regression that caused the blank immersive reader: referencing
+    // state.data before the loading/error guards crashed the whole component.
+    {
+      const hookStates = []; let cursor = 0; let stateIdx = -1;
+      const fakeReact = {
+        Fragment: Symbol.for('md.fragment'),
+        createElement: function (type, props) { const children = Array.prototype.slice.call(arguments, 2); return { type, props: Object.assign({}, props || {}, { children: children.length <= 1 ? children[0] : children }) }; },
+        useState: function (init) { const i = cursor++; if (!(i in hookStates)) hookStates[i] = typeof init === 'function' ? init() : init; if (init && typeof init === 'object' && 'phase' in init) stateIdx = i; return [hookStates[i], function (v) { hookStates[i] = typeof v === 'function' ? v(hookStates[i]) : v; }]; },
+        useRef: function (init) { const i = cursor++; if (!(i in hookStates)) hookStates[i] = { current: init }; return hookStates[i]; },
+        useMemo: function (fn) { cursor += 1; return fn(); },
+        useCallback: function (fn) { cursor += 1; return fn; },
+        useEffect: function () { cursor += 1; },
+      };
+      let Captured = null;
+      const module = createMarkdownModule(function (name) { if (name === 'react') return fakeReact; throw new Error('unexpected require ' + name); });
+      module.apply({
+        sidebarRight: {}, sessions: {},
+        effect: function (fn) { try { return fn(); } catch (error) { if (!/document|window|navigator/.test(String(error && error.message))) throw error; } },
+        documentPreviews: { register: function () { return function () {}; } },
+        slots: { inject: function (_name, cb) { cb(); return function () {}; }, register: function (_meta, comp) { Captured = comp; return function () {}; } },
+      });
+      assert.equal(typeof Captured, 'function');
+      cursor = 0;
+      const loadingTree = Captured({ resourceAddress: '/tmp/render-smoke.md', sessionId: 's' });
+      assert.equal(loadingTree.props['data-artifact-md-loading'], '1', 'first render must show loading, not dereference null state.data');
+      assert.equal(loadingTree.props.children, '正在载入 Markdown…');
+      // Second render: loaded state from a real projection (list, code, table, emoji) must not crash either.
+      const rfile = await mkdoc('a10-render.md', '# 渲染冒烟\n\n正文甲乙丙丁 😀e\u0301。\n\n- 列表项\n  - 嵌套项\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n```js\nconst x = 1;\n```\n\n```mermaid\ngraph TD; A-->B\n```\n');
+      const rdoc = await load(rfile);
+      const rr = await store.getMarkdownReviewData(rdoc);
+      const rdata = {
+        document: { docId: rdoc.docId, sessionId: 'md-v23-session', workspaceRelPath: rdoc.workspaceRelPath, displayPath: rdoc.workspaceRelPath, byteLength: rdoc.byteLength, revisionSha256: rdoc.revisionSha256, projectionVersion: rdoc.projectionVersion, projectionSha256: rdoc.projectionSha256, editable: false, annotatable: true, writeAllowed: true },
+        projection: rdoc.projection, ...rr, images: [],
+      };
+      assert.ok(stateIdx >= 0);
+      hookStates[stateIdx] = { phase: 'ok', data: rdata, error: null };
+      cursor = 0;
+      const loadedTree = Captured({ resourceAddress: rfile, sessionId: 'md-v23-session' });
+      assert.equal(loadedTree.props['data-artifact-md-ready'], '1');
+      assert.equal(loadedTree.props['data-md-state'], 'empty');
+      ok('A10b 真实组件 loading + loaded 两阶段渲染冒烟：修复沉浸阅读空白回归，列表/代码/表格/Mermaid 数据渲染不抛错');
+    }
+
     ok('A10 源码级事件归属断言：无 mouseup 自动弹；右键仅落点命中 getClientRects + 同实例 + 非链接/角标/按钮；Esc 层级 confirm→menu→selection→edit→fullscreen、activeInstance+IME 守卫、复制取 T 切片；真实鼠标/键盘由 B07 复验');
   }
 

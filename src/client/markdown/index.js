@@ -1034,6 +1034,19 @@ function createMarkdownModule(require) {
       });
     }
 
+    if (state.phase === 'loading') {
+      return h('div', { 'data-artifact-md-root': '', 'data-artifact-md-loading': '1', ref: rootRef, style: { padding: '18px' } }, t('loading'));
+    }
+    if (state.phase === 'error') {
+      return h('div', { 'data-artifact-md-root': '', 'data-md-error': state.error.code || 'error', ref: rootRef, className: 'md-error' },
+        h('strong', null, 'Markdown 预览无法读取'),
+        h('div', null, state.error.message || ''),
+        state.error.fallbackText
+          ? h('pre', { 'data-md-fallback': '' }, state.error.fallbackText)
+          : null,
+        h('button', { type: 'button', className: 'md-btn', onClick: function () { void loadDocument(); } }, t('retry')));
+    }
+
     const data = state.data;
     const documentInfo = data.document;
     const projection = data.projection;
