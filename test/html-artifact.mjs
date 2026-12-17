@@ -10,6 +10,7 @@ import { join } from 'node:path';
 
 import { ARTIFACT_ROUTE, registerHtmlArtifact, serveHtmlArtifact } from '../lib/html-server.mjs';
 import { mutateHtmlAnnotations, readHtmlAnnotations } from '../lib/annotations.mjs';
+import { sha256File } from '../lib/util.mjs';
 
 const work = await mkdtemp(join(tmpdir(), 'wb-html-artifact-'));
 const html = '<!doctype html><html><head><link rel="stylesheet" href="report.css"></head><body><h1 id="title">报告</h1><script>window.__ran = true;</script></body></html>';
@@ -38,21 +39,21 @@ try {
   const traversal = await fetch(`${origin}${ARTIFACT_ROUTE}/${artifact.token}/../../etc/passwd`);
   assert.ok([400, 404].includes(traversal.status));
 
-  const sha = 'b'.repeat(64);
+  const sha = (await sha256File(join(work, 'report.html'))).sha;
   let result = await mutateHtmlAnnotations(join(work, 'report.html'), sha, {
-    op: 'create', selector: '#title', textQuote: '报告', xNorm: 0.4, yNorm: 0.2, scrollY: 10, tag: 'h1', body: '标题需要改',
+    op: 'create', baseSha: sha, selector: '#title', textQuote: '报告', xNorm: 0.4, yNorm: 0.2, scrollY: 10, tag: 'h1', body: '标题需要改',
   }, { name: '测试' });
   assert.equal(result.annotations.length, 1);
   assert.equal(result.annotations[0].format, 'html');
   assert.equal(result.annotations[0].anchor.kind, 'html-dom');
   assert.equal(result.annotations[0].anchor.selector, '#title');
   const id = result.annotations[0].id;
-  result = await mutateHtmlAnnotations(join(work, 'report.html'), sha, { op: 'resolve', id }, { name: '测试' });
+  result = await mutateHtmlAnnotations(join(work, 'report.html'), sha, { op: 'resolve', baseSha: sha, id }, { name: '测试' });
   assert.equal(result.annotations[0].status, 'resolved');
   const read = await readHtmlAnnotations(join(work, 'report.html'), sha);
   assert.equal(read.annotations.length, 1);
   assert.equal(read.repair.repaired, 0);
-  result = await mutateHtmlAnnotations(join(work, 'report.html'), sha, { op: 'delete', id }, { name: '测试' });
+  result = await mutateHtmlAnnotations(join(work, 'report.html'), sha, { op: 'delete', baseSha: sha, id }, { name: '测试' });
   assert.equal(result.annotations.length, 0);
   console.log('[ok] h5 artifact bridge + static assets + html-dom annotations');
   console.log('ALL HTML ARTIFACT TESTS PASSED');

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased — 2026-12-18
+
+**Phase 1A — projection and H5 version guard.** Default Markdown ordered lists
+now start at 1 without resetting explicit `0` starts; projection text,
+boundaries, `projectionSha256` and old text-quote anchors are unchanged.
+The Markdown CSS moved to `src/client/markdown/styles.css`; `.css` is in
+`sourceDigest` and esbuild's text loader, so a style-only edit changes the
+client build and fails `build:client:check` until rebuilt. H5 annotations now
+record `seenDeckSha`, split old/unknown records out of current candidates into
+`annotationsHistory`, require matching `baseSha` on writes (re-read inside the
+lock), and recheck the live annotation list before packing. Old open comments
+can no longer be silently carried into a changed H5 page.
+
 ## Unreleased — 2026-12-17
 
 **Related-shape anchors verify identity before accepting a shape id (B-01).**

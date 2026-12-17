@@ -5589,7 +5589,14 @@ export function createLegacyModule(require) {
             return;
           }
           if (data.event === 'dsh-html-pick') {
+            var seenSha = (htmlStateRef.current && htmlStateRef.current.sha256)
+              || (deckRef.current && deckRef.current.sha256) || '';
+            if (!seenSha || (deckRef.current && deckRef.current.sha256 && seenSha !== deckRef.current.sha256)) {
+              showToast('error', '文件已改版：请刷新后再重新点选元素');
+              return;
+            }
             var draft = {
+              baseSha: seenSha,
               selector: typeof data.selector === 'string' ? data.selector : '',
               textQuote: typeof data.textQuote === 'string' ? data.textQuote.slice(0, 500) : '',
               xNorm: Number(data.xNorm) || 0,
@@ -5798,7 +5805,7 @@ export function createLegacyModule(require) {
         busyRef.current = true;
         setBusyOp(true);
         var requestBody = Object.assign(
-          { sessionId: sid, path: deckPath, author: { id: 'local', name: tr('author.me') } },
+          { sessionId: sid, path: deckPath, author: { id: 'local', name: tr('author.me') }, baseSha: currentDeck && currentDeck.sha256 ? currentDeck.sha256 : '' },
           payload,
         );
         return jsonFetch('annotations', {
@@ -6855,6 +6862,7 @@ export function createLegacyModule(require) {
               status: 'loading',
               url: typeof data.url === 'string' ? data.url : '',
               title: typeof data.title === 'string' ? data.title : '',
+              sha256: typeof data.sha256 === 'string' ? data.sha256 : '',
               error: null,
               scrollY: 0,
               scrollHeight: 0,
@@ -6931,6 +6939,7 @@ export function createLegacyModule(require) {
         var scrollY = draft ? Number(draft.scrollY) || Number(current.scrollY) || 0 : Number(current.scrollY) || 0;
         var payload = {
           op: 'create',
+          baseSha: draft && draft.baseSha ? draft.baseSha : (current.sha256 || ''),
           pageIndex: 0,
           body: body,
           selector: draft && typeof draft.selector === 'string' ? draft.selector : '',
@@ -6961,27 +6970,51 @@ export function createLegacyModule(require) {
       }
 
       function sendHtmlAnnotations() {
-        var list = annotationsRef.current.filter(function (annotation) {
-          return annotation && annotation.format === 'html' && annotation.status === 'open';
-        });
+        if (busyRef.current) return;
         var currentDeck = deckRef.current;
-        if (!currentDeck || list.length === 0) {
+        var sid = sessionIdRef.current;
+        var deckPath = currentDeck && currentDeck.path ? currentDeck.path : pathRef.current;
+        if (!currentDeck || !sid || !deckPath) {
           showToast('error', t('send.none'));
           return;
         }
-        var name = basename(currentDeck.path || pathRef.current || 'report.html');
-        var lines = [t('send.htmlHeader', { name: name, count: list.length })];
-        list.forEach(function (annotation, index) {
-          var anchor = annotation.anchor || {};
-          lines.push(t('send.htmlLine', {
-            index: index + 1,
-            target: htmlAnchorTarget(anchor),
-            body: String(annotation.body || '').replace(/\s*\n\s*/g, ' ').trim(),
-          }));
-        });
-        lines.push('');
-        lines.push(t('send.footer'));
-        pushTextToComposer(lines.join('\n'));
+        busyRef.current = true;
+        setBusyOp(true);
+        jsonFetch('annotations?sessionId=' + encodeURIComponent(sid) + '&path=' + encodeURIComponent(deckPath))
+          .then(function (result) {
+            if (!result.ok || !result.data || result.data.ok !== true) throw normalizeError(result);
+            var fresh = result.data;
+            var viewed = (htmlStateRef.current && htmlStateRef.current.sha256) || currentDeck.sha256 || '';
+            if (fresh.deckSha !== viewed || fresh.deckSha !== currentDeck.sha256) {
+              showToast('error', '文件已改版：旧页面批注不会带入；请刷新后重新点选');
+              return;
+            }
+            var list = (Array.isArray(fresh.annotations) ? fresh.annotations : []).filter(function (annotation) {
+              return annotation && annotation.format === 'html' && annotation.status === 'open' && annotation.viewState === 'current';
+            });
+            setAnnotations(Array.isArray(fresh.annotations) ? fresh.annotations : EMPTY_LIST);
+            if (list.length === 0) { showToast('error', t('send.none')); return; }
+            var name = basename(currentDeck.path || pathRef.current || 'report.html');
+            var lines = [t('send.htmlHeader', { name: name, count: list.length })];
+            list.forEach(function (annotation, index) {
+              var anchor = annotation.anchor || {};
+              lines.push(t('send.htmlLine', {
+                index: index + 1,
+                target: htmlAnchorTarget(anchor),
+                body: String(annotation.body || '').replace(/\s*\n\s*/g, ' ').trim(),
+              }));
+            });
+            lines.push('');
+            lines.push(t('send.footer'));
+            pushTextToComposer(lines.join('\n'));
+          })
+          .catch(function (error) {
+            showToast('error', normalizeError(error).message || t('error.generic'));
+          })
+          .then(function () {
+            busyRef.current = false;
+            setBusyOp(false);
+          });
       }
 
       function clearDraft() {
@@ -7334,7 +7367,7 @@ export function createLegacyModule(require) {
 
       if (isHtml) {
         var htmlAnnotationList = annotations.filter(function (annotation) {
-          return annotation && annotation.format === 'html';
+          return annotation && annotation.format === 'html' && annotation.viewState === 'current';
         });
         var htmlOpenCount = htmlAnnotationList.filter(function (annotation) {
           return annotation.status === 'open';

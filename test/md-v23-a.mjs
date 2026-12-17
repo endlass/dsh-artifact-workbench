@@ -687,11 +687,10 @@ try {
   // ------------------------------------------------------------------ A10d CSS/style guard (B07 Antigravity root cause)
   {
     const source = await readFile(new URL('../src/client/markdown/index.js', import.meta.url), 'utf8');
-    const prefix = 'const CSS = `';
-    const cssStart = source.indexOf(prefix);
-    const cssEnd = source.indexOf('\n`;', cssStart);
-    assert.ok(cssStart > 0 && cssEnd > cssStart, 'CSS template literal must exist');
-    const css = source.slice(cssStart + prefix.length, cssEnd);
+    const css = await readFile(new URL('../src/client/markdown/styles.css', import.meta.url), 'utf8');
+    const entry = await readFile(new URL('../src/client/index.js', import.meta.url), 'utf8');
+    assert.ok(entry.includes("import markdownStyles from './markdown/styles.css'"), 'entry must load styles.css via the text loader');
+    assert.equal(source.includes('const CSS = `'), false, 'CSS must not be duplicated in index.js');
     let depth = 0; let minDepth = 0;
     for (const ch of css) {
       if (ch === '{') depth += 1;

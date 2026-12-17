@@ -49,7 +49,7 @@ try {
     path: file,
     sha,
     inventory,
-    payload: { op: 'create', selector: 'h1', textQuote: 'H5 报告', xNorm: 0.4, yNorm: 0.3, scrollY: 0, tag: 'h1', body: 'H5 报告批注' },
+    payload: { op: 'create', baseSha: sha, selector: 'h1', textQuote: 'H5 报告', xNorm: 0.4, yNorm: 0.3, scrollY: 0, tag: 'h1', body: 'H5 报告批注' },
     author: { name: 'test' },
   });
   assert.equal(created.annotations.length, 1);

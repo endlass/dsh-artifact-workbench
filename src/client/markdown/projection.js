@@ -283,9 +283,10 @@ function pushBlock(units, block, hint) {
   units.push({ unit: 'block', block, ...(hint ? { hint } : {}) });
 }
 
-function listStart(token) {
+export function listStart(token) {
   if (!token || typeof token.attrGet !== 'function') return 1;
   const value = token.attrGet('start');
+  if (value === null || value === undefined || value === '') return 1;
   const number = Number(value);
   return Number.isInteger(number) ? number : 1;
 }

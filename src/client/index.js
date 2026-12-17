@@ -9,9 +9,10 @@
  */
 import { createLegacyModule } from './legacy/workbench.js';
 import { createMarkdownModule } from './markdown/index.js';
+import markdownStyles from './markdown/styles.css';
 
 export function createClientModule(require) {
-  const modules = [createLegacyModule(require), createMarkdownModule(require)];
+  const modules = [createLegacyModule(require), createMarkdownModule(require, markdownStyles)];
   const inject = [];
   for (const module of modules) {
     for (const service of module.inject || []) {

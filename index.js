@@ -304,6 +304,7 @@ async function deckResponse(ctx, payload, extras) {
     slides: deck.slides,
     annotations: annotations.annotations,
     annotationsRepair: annotations.repair,
+    ...(annotations.annotationsHistory ? { annotationsHistory: annotations.annotationsHistory } : {}),
     ...(extras || {}),
   });
 }
@@ -695,6 +696,7 @@ export function apply(ctx) {
         deckSha: sha,
         annotations: annotations.annotations,
         annotationsRepair: annotations.repair,
+        ...(annotations.annotationsHistory ? { annotationsHistory: annotations.annotationsHistory } : {}),
         writeAllowed: deck.deck.writeAllowed,
       });
     }
@@ -728,6 +730,7 @@ export function apply(ctx) {
       deckSha: sha,
       annotations: result.annotations,
       annotationsRepair: result.repair,
+      ...(result.annotationsHistory ? { annotationsHistory: result.annotationsHistory } : {}),
       writeAllowed: true,
     });
   });

@@ -1,0 +1,90 @@
+{
+  "input": "# 列表起点回归\n\n1. 第一项\n2. 第二项\n\n   第一项续段\n\n3. 第三项\n\n- 外层\n  1. 内层甲\n  2. 内层乙\n\n3. 显式三\n4. 显式四\n\n0. 显式零\n1. 零后一项\n",
+  "T": "列表起点回归\n第一项\n第二项\n第一项续段\n第三项\n外层\n内层甲\n内层乙\n显式三\n显式四\n显式零\n零后一项",
+  "boundaries": [
+    {
+      "at": 0,
+      "kind": "start"
+    },
+    {
+      "at": 6,
+      "kind": "block"
+    },
+    {
+      "at": 10,
+      "kind": "block"
+    },
+    {
+      "at": 14,
+      "kind": "block"
+    },
+    {
+      "at": 20,
+      "kind": "block"
+    },
+    {
+      "at": 24,
+      "kind": "block"
+    },
+    {
+      "at": 27,
+      "kind": "block"
+    },
+    {
+      "at": 31,
+      "kind": "block"
+    },
+    {
+      "at": 35,
+      "kind": "block"
+    },
+    {
+      "at": 39,
+      "kind": "block"
+    },
+    {
+      "at": 43,
+      "kind": "block"
+    },
+    {
+      "at": 47,
+      "kind": "block"
+    },
+    {
+      "at": 52,
+      "kind": "end"
+    }
+  ],
+  "projectionSha256": "9a0871c4b09c21d4c7aa9ae20477b8df737c0cfe4232786f2238d79ace9f56f7",
+  "origin": {
+    "schema": "md-text-quote@1",
+    "docId": "golden-liststart",
+    "workspaceRelPath": "liststart.md",
+    "revisionSha256": "929cdffa20ace4b1b98f40158681afb20a60a9c4a434c92408766d1d307c55e7",
+    "projectionVersion": "md-T-v1",
+    "projectionSha256": "9a0871c4b09c21d4c7aa9ae20477b8df737c0cfe4232786f2238d79ace9f56f7",
+    "start": 15,
+    "end": 20,
+    "exact": "第一项续段",
+    "prefix": "列表起点回归\n第一项\n第二项\n",
+    "suffix": "\n第三项\n外层\n内层甲\n内层乙\n显式三\n显式四\n显式零\n零后一项",
+    "exactSha256": "850c8d5c841ceaf98e6a90373d0dbf7f1a2ada5cafdf57e7c0a147234d06286e",
+    "segments": [
+      {
+        "start": 15,
+        "end": 20,
+        "exact": "第一项续段",
+        "blockId": "b3",
+        "blockIndex": 3,
+        "blockType": "list_item_paragraph",
+        "localStart": 0,
+        "localEnd": 5,
+        "blockSummary": "第一项续段",
+        "sourceLines": {
+          "startLine": 6,
+          "endLine": 6
+        }
+      }
+    ]
+  }
+}
