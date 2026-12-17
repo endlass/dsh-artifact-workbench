@@ -260,19 +260,22 @@ check('15. 多形状批注：关联形状 1 被「截止日期」复用 → 整�
   assert.deepEqual(item.reanchorCandidates.map((entry) => entry.shapeId), [1]);
 });
 
-check('16. 多形状批注：关联形状正常换 ID（同名唯一）仍可跟随', () => {
+check('16. 多形状批注：关联形状 1 合法迁至 11（旧文本唯一）且 1 被复用 → 跟随并计入 repaired', () => {
   const annotation = realAnnotation([
     shape(1, '预算', 'budget', 100, 200),
     shape(2, '说明', 'note', 400, 300),
   ], [1, 2]);
   const { item, report } = repair(annotation, [slide(256, 0, [
-    shape(13, '预算', 'budget', 100, 200),
+    shape(1, '截止日期', 'due', 700, 600),
+    shape(11, '预算', 'budget', 100, 200),
     shape(2, '说明', 'note', 400, 300),
   ])]);
   assert.equal(item.status, 'open');
   assert.equal(report.orphaned, 0);
-  assert.deepEqual(item.anchor.shapeIds, [13, 2]);
-  assert.deepEqual(item.anchor.relatedShapes.map((entry) => entry.shapeId), [13, 2]);
+  assert.equal(report.repaired, 1);
+  assert.deepEqual(item.anchor.shapeIds, [11, 2]);
+  assert.deepEqual(item.anchor.relatedShapes.map((entry) => entry.shapeId), [11, 2]);
+  assert.equal(item.anchor.relatedShapes.some((entry) => entry.name === '截止日期'), false);
 });
 
 check('17. 多形状批注：关联形状原地改字（同名同几何、无旧指纹持有者）保持绑定', () => {
