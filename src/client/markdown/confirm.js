@@ -28,6 +28,7 @@ export function renderConfirm(h, ctx) {
         actions.push(h('button', { key: 'ok', type: 'button', className: 'md-btn md-primary', 'data-md-action': 'confirm-send', disabled: busy || !!guard, onClick: function () { void doSubmitDrafts(confirmState); } }, '确认发给 Agent'));
       } else if (confirmState.kind === 'approve-blocked') {
         extra = [h('p', { key: 'msg' }, confirmState.message || ''), h('ul', { key: 'lines' }, (confirmState.lines || []).map(function (line, i) { return h('li', { key: i }, line); }))];
+        if (confirmState.hiddenDetails && confirmState.hiddenDetails.length) extra.push(h('div', { key: 'hidden', 'data-md-hidden-blockers': '' }, '隐藏但仍阻断签收的项：', confirmState.hiddenDetails.map(function (line, i) { return h('div', { key: i }, line); })));
         actions.push(h('button', { key: 'close', type: 'button', className: 'md-btn', 'data-md-action': 'cancel-confirm', onClick: function () { setConfirmState(null); } }, '知道了'));
       } else if (confirmState.kind === 'approve' || confirmState.kind === 'approve-open') {
         extra = [h('p', { key: 'msg' }, confirmState.message || '')];

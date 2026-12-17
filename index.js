@@ -302,9 +302,7 @@ async function deckResponse(ctx, payload, extras) {
     ok: true,
     deck: deck.deck,
     slides: deck.slides,
-    annotations: annotations.annotations,
-    annotationsRepair: annotations.repair,
-    ...(annotations.annotationsHistory ? { annotationsHistory: annotations.annotationsHistory } : {}),
+    annotations: annotations.annotations, annotationsHistory: annotations.annotationsHistory, annotationsRepair: annotations.repair,
     ...(extras || {}),
   });
 }
@@ -694,9 +692,7 @@ export function apply(ctx) {
       return json(200, {
         ok: true,
         deckSha: sha,
-        annotations: annotations.annotations,
-        annotationsRepair: annotations.repair,
-        ...(annotations.annotationsHistory ? { annotationsHistory: annotations.annotationsHistory } : {}),
+        annotations: annotations.annotations, annotationsHistory: annotations.annotationsHistory, annotationsRepair: annotations.repair,
         writeAllowed: deck.deck.writeAllowed,
       });
     }
@@ -728,9 +724,7 @@ export function apply(ctx) {
     return json(200, {
       ok: true,
       deckSha: sha,
-      annotations: result.annotations,
-      annotationsRepair: result.repair,
-      ...(result.annotationsHistory ? { annotationsHistory: result.annotationsHistory } : {}),
+      annotations: result.annotations, annotationsHistory: result.annotationsHistory, annotationsRepair: result.repair,
       writeAllowed: true,
     });
   });

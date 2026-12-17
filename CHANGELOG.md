@@ -26,6 +26,18 @@ current marks, and 再提一次 creates a new current document-scope draft marke
 sidebar/confirm/menu/view/send code is split into small modules; index.js stays
 under 1,500 lines.
 
+**Phase 1C — shared feedback layer and PPTX connection.** `src/client/feedback/`
+now owns native target verification, the shared Chinese brief/preview, and
+evidence-only delivery states. PPTX uses that layer for its existing 放入对话
+flow: only verified open candidates are listed, every existing comment starts
+unchecked, and unverifiable sources are marked for relocation. It never direct
+sends. PPTX annotation create/update now requires the viewed `baseSha`, using
+the file hash re-read inside the annotation lock; a changed file returns 409
+`stale` plus `currentSha` and a refresh prompt. All delivery failures leave the
+clipboard and original draft alone, and unknown direct-send results never
+auto-fallback or retry. The package description now names the Markdown + PPTX
+workbench focus.
+
 ## Unreleased — 2026-12-17
 
 **Related-shape anchors verify identity before accepting a shape id (B-01).**

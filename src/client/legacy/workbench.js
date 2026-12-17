@@ -4,6 +4,9 @@
  * Behavior is intentionally unchanged; new code belongs in src/client/markdown.
  * See BUILD-CONTRACT.md.
  */
+import { collectPptxTargets } from '../feedback/targets.js';
+import { buildFeedbackBrief, renderFeedbackPreview } from '../feedback/brief.js';
+import { deliverViaInsert, deliverViaCopy } from '../feedback/delivery.js';
 export function createLegacyModule(require) {
     var React = require('react');
     var h = React.createElement;
@@ -5169,6 +5172,7 @@ export function createLegacyModule(require) {
       var htmlSelectedAnnotationHook = React.useState(null);
       var htmlSelectedAnnotationId = htmlSelectedAnnotationHook[0];
       var setHtmlSelectedAnnotationId = htmlSelectedAnnotationHook[1];
+      var feedbackState = React.useState(null); var feedback = feedbackState[0]; var setFeedback = feedbackState[1];
 
       var rootRef = React.useRef(null);
       var canvasRef = React.useRef(null);
@@ -5975,6 +5979,7 @@ export function createLegacyModule(require) {
           shapes: shape ? [shape] : [],
           areaNorm: null,
           pdf: currentDeck.format === 'pdf',
+          baseSha: currentDeck.sha256,
           body: '',
         });
       }, [annotate]);
@@ -5998,6 +6003,7 @@ export function createLegacyModule(require) {
           shapes: hits,
           areaNorm: hits.length === 0 ? rectNorm : null,
           pdf: currentDeck.format === 'pdf',
+          baseSha: currentDeck.sha256,
           body: '',
         });
       }, [annotate]);
@@ -6029,6 +6035,7 @@ export function createLegacyModule(require) {
         }
         var currentDeck = deckRef.current;
         if (currentDeck && currentDeck.format === 'pdf') payload.format = 'pdf';
+        payload.baseSha = draftValue.baseSha || (currentDeck && currentDeck.sha256) || '';
         var slideIndex = draftValue.slideIndex;
         runOp(payload).then(function (data) {
           if (!data) return;
@@ -6090,6 +6097,7 @@ export function createLegacyModule(require) {
 
       var sendAnnotations = React.useCallback(function () {
         var currentDeck = deckRef.current;
+        if (currentDeck && currentDeck.format === 'pptx') { openPptxFeedback(); return; }
         var openList = annotationsRef.current.filter(function (annotation) {
           return annotation && annotation.status === 'open';
         });
@@ -6138,6 +6146,22 @@ export function createLegacyModule(require) {
       var closeToast = React.useCallback(function () {
         setToast(null);
       }, []);
+
+      function openPptxFeedback() {
+        var d = deckRef.current, sid = sessionIdRef.current, p = d && (d.path || pathRef.current);
+        if (!d || d.format !== 'pptx' || !sid || !p) return;
+        jsonFetch('annotations?sessionId=' + encodeURIComponent(sid) + '&path=' + encodeURIComponent(p)).then(function (result) {
+          if (!result.ok || !result.data || result.data.ok !== true) throw normalizeError(result);
+          if (result.data.deckSha !== d.sha256) { showToast('error', '文件已改版，请刷新后重新选择'); return; }
+          var got = collectPptxTargets({ annotations: result.data.annotations || [], slides: slidesRef.current, deckSha: d.sha256, fileLabel: basename(d.path || p) });
+          setFeedback({ targets: got.targets, skipped: got.skipped, selected: [], status: '', fileLabel: basename(d.path || p) });
+        }).catch(function (error) { showToast('error', normalizeError(error).message || tr('error.generic')); });
+      }
+      function togglePptxFeedback(id) { setFeedback(function (prev) { if (!prev) return prev; var has = prev.selected.indexOf(id) >= 0; return Object.assign({}, prev, { selected: has ? prev.selected.filter(function (x) { return x !== id; }) : prev.selected.concat(id), status: '' }); }); }
+      function closePptxFeedback() { setFeedback(null); }
+      function feedbackText() { return buildFeedbackBrief({ fileLabel: feedback.fileLabel, targets: feedback.targets, selectedIds: feedback.selected }); }
+      function confirmPptxFeedback() { if (!feedback || !feedback.selected.length) return; var result = deliverViaInsert(inputActionsRef.current, feedbackText()); setFeedback(function (prev) { return Object.assign({}, prev, { status: result.message || result.label, deliveryState: result.state }); }); }
+      function copyPptxFeedback() { if (!feedback || !feedback.selected.length) return; var text = feedbackText(); deliverViaCopy(navigator, text).then(function (result) { setFeedback(function (prev) { return prev ? Object.assign({}, prev, { status: result.message || result.label, deliveryState: result.state }) : prev; }); }); }
 
       var handleSelectShape = React.useCallback(function (slideIndex, shape) {
         if (!Number.isInteger(slideIndex)) return;
@@ -7900,6 +7924,7 @@ export function createLegacyModule(require) {
             onSave: dirtySaveAndExit,
           })
           : null,
+        feedback ? renderFeedbackPreview(h, Object.assign({}, feedback, { onToggle: togglePptxFeedback, onClose: closePptxFeedback, onConfirm: confirmPptxFeedback, onCopy: copyPptxFeedback })) : null,
         toast ? h(ToastView, { toast: toast, lang: lang, onClose: closeToast }) : null,
       );
     }

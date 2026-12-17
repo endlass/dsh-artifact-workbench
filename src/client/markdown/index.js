@@ -948,7 +948,7 @@ function createMarkdownModule(require, cssText = '') {
       if (lines.length > 0) {
         setConfirmState({
           kind: 'approve-blocked', title: '现在还不能签收此版', message: '请先处理以下阻断项：',
-          lines,
+          lines, hiddenDetails: view.hiddenBlocking.map(function (a) { return String(a.body || '').slice(0, 200); }),
         });
         return;
       }
