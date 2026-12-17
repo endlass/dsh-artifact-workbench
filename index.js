@@ -41,10 +41,13 @@ import {
 } from './lib/history.mjs';
 import { disposeRenderer, readSlidePng } from './lib/render.mjs';
 import {
-  createMarkdownBatch, createMarkdownSnapshot, getMarkdownAnnotations, getMarkdownApproval,
-  loadMarkdownDocument, MD_SCHEMA, mdError, mutateMarkdownAnnotations, readMarkdownBatch,
+  createMarkdownBatch, createMarkdownSnapshot, getMarkdownAnnotations, getMarkdownApproval, loadMarkdownDocument,
+  getMarkdownReviewData, getMarkdownHighlights, mutateMarkdownHighlights, MD_SCHEMA,
+  MD_HIGHLIGHT_SCHEMA, MD_PACKET_PROTOCOL, MD_INSTRUCTION_VERSION, MD_ANNOTATION_PROTOCOL,
+  MD_DOC_NOTE_PROTOCOL, MD_APPROVAL_EVENT_SCHEMA, mdError, mutateMarkdownAnnotations, readMarkdownBatch,
   readMarkdownBatchFile, readMarkdownHistoryObject, recordMarkdownReceipt, withMarkdownLock,
 } from './lib/markdown/store.mjs';
+import { deriveReviewState } from './src/client/markdown/review-state.js';
 import { registerMarkdownImages, readMarkdownImage, IMAGE_LIMITS } from './lib/markdown/images.mjs';
 import {
   STORAGE,
@@ -1080,10 +1083,16 @@ export function apply(ctx) {
       sessionId: url.searchParams.get('sessionId'), path: url.searchParams.get('path'),
     });
     const doc = info.document;
-    const ann = info.writeAllowed
-      ? await getMarkdownAnnotations(doc)
-      : { ok: true, annotationsState: 'outside-workspace', generation: null, annotations: [] };
-    const approval = info.writeAllowed ? await getMarkdownApproval(doc) : null;
+    const review = info.writeAllowed
+      ? await getMarkdownReviewData(doc)
+      : {
+        annotations: [], annotationsState: 'outside-workspace', generation: null, reviewEpoch: null,
+        highlights: [], highlightsState: 'outside-workspace', highlightGeneration: null,
+        approval: null,
+        approvalLedger: { current: null, latest: null, count: 0, tornTail: false, legacyApproval: null },
+        reviewState: deriveReviewState([], { occupiedKeys: [], inFlightBatches: [] }),
+        inFlightBatches: [], batchesAudit: { count: 0, tornTail: false, batches: [] },
+      };
     const images = await registerMarkdownImages(doc, {
       sessionId: doc.sessionId, workspaceRealPath: info.workspaceRealPath,
     });
@@ -1097,11 +1106,13 @@ export function apply(ctx) {
         annotatable: info.writeAllowed, writeAllowed: info.writeAllowed,
       },
       projection: doc.projection,
-      annotationsState: ann.annotationsState,
-      generation: ann.generation,
-      annotations: ann.annotations,
-      ...(ann.code ? { annotationsCode: ann.code, annotationsMessage: ann.message } : {}),
-      approval,
+      ...review,
+      protocol: {
+        packetVersion: MD_PACKET_PROTOCOL, instructionVersion: MD_INSTRUCTION_VERSION,
+        annotationProtocol: MD_ANNOTATION_PROTOCOL, documentNoteProtocol: MD_DOC_NOTE_PROTOCOL,
+        annotationSchema: MD_SCHEMA, highlightSchema: MD_HIGHLIGHT_SCHEMA,
+        approvalEventSchema: MD_APPROVAL_EVENT_SCHEMA,
+      },
       images,
     });
   });
@@ -1113,17 +1124,54 @@ export function apply(ctx) {
         sessionId: url.searchParams.get('sessionId'), path: url.searchParams.get('path'),
       });
       if (!info.writeAllowed) throw userError('markdown annotations are read-only outside the session workspace', 403, 'outside-workspace');
-      const ann = await getMarkdownAnnotations(info.document);
+      const review = await getMarkdownReviewData(info.document);
       return json(200, {
-        ...ann, docId: info.document.docId, revisionSha256: info.document.revisionSha256,
+        ...review, docId: info.document.docId, revisionSha256: info.document.revisionSha256,
         projectionSha256: info.document.projectionSha256,
-        approval: await getMarkdownApproval(info.document),
       });
     }
     const payload = await mdJsonBody(request);
     const info = await resolveMarkdownRequest(ctx, payload);
     if (!info.writeAllowed) throw userError('markdown annotations are read-only outside the session workspace', 403, 'outside-workspace');
-    return json(200, await mutateMarkdownAnnotations(info.document, payload));
+    const result = await mutateMarkdownAnnotations(info.document, payload);
+    const review = await getMarkdownReviewData(info.document);
+    return json(200, {
+      ...result,
+      reviewEpoch: review.reviewEpoch,
+      reviewState: review.reviewState,
+      inFlightBatches: review.inFlightBatches,
+      approval: review.approval,
+      approvalLedger: review.approvalLedger,
+      annotations: result.annotations || review.annotations,
+      highlights: review.highlights, highlightsState: review.highlightsState, highlightGeneration: review.highlightGeneration,
+    });
+  });
+
+  route('md/highlights', ['GET', 'POST'], 'buffered', async (request) => {
+    if (request.method === 'GET') {
+      const url = new URL(request.url);
+      const info = await resolveMarkdownRequest(ctx, {
+        sessionId: url.searchParams.get('sessionId'), path: url.searchParams.get('path'),
+      });
+      if (!info.writeAllowed) throw userError('markdown highlights are read-only outside the session workspace', 403, 'outside-workspace');
+      const fresh = await getMarkdownHighlights(info.document);
+      return json(200, { ok: true, ...fresh, docId: info.document.docId, revisionSha256: info.document.revisionSha256 });
+    }
+    const payload = await mdJsonBody(request);
+    const info = await resolveMarkdownRequest(ctx, payload);
+    if (!info.writeAllowed) throw userError('markdown highlights are read-only outside the session workspace', 403, 'outside-workspace');
+    const result = await mutateMarkdownHighlights(info.document, payload);
+    const review = await getMarkdownReviewData(info.document);
+    return json(200, {
+      ...result,
+      annotations: result.annotations || review.annotations,
+      highlights: result.highlights || review.highlights,
+      reviewState: review.reviewState,
+      reviewEpoch: review.reviewEpoch,
+      generation: result.generation,
+      highlightGeneration: review.highlightGeneration,
+      approval: review.approval,
+    });
   });
 
   route('md/snapshots', ['POST'], 'buffered', async (request) => {
@@ -1192,9 +1240,21 @@ export function apply(ctx) {
   route('md/capabilities', ['GET'], 'buffered', async () => json(200, {
     ok: true, documentType: 'markdown', extensions: ['md', 'markdown'],
     editable: false, annotatable: true, schema: MD_SCHEMA,
+    protocolRevision: 'md-v2.3',
+    annotationKinds: ['comment/quote', 'comment/document'],
+    highlightSchema: MD_HIGHLIGHT_SCHEMA, highlightStorage: 'highlights.json',
+    highlightKind: 'highlight/quote',
+    packetVersion: MD_PACKET_PROTOCOL, instructionVersion: MD_INSTRUCTION_VERSION,
+    annotationProtocol: MD_ANNOTATION_PROTOCOL, documentNoteProtocol: MD_DOC_NOTE_PROTOCOL,
+    approvalEventSchema: MD_APPROVAL_EVENT_SCHEMA,
+    operations: ['create', 'update', 'delete', 'reply', 'resolve', 'approve', 'highlight-create', 'highlight-delete', 'highlight-promote'],
+    annotationOps: ['create', 'update', 'delete', 'reply', 'resolve', 'approve'],
+    highlightOps: ['create', 'delete', 'promote'],
+    reviewStateVersion: 'deriveReviewState@1',
+    requiresExpectedVersion: ['update', 'delete', 'reply', 'resolve'],
     projectionVersion: 'md-T-v1', projectionEngine: 'markdown-it@15.1.0',
     imageLimits: IMAGE_LIMITS,
-    commands: ['md/document', 'md/annotations', 'md/snapshots', 'md/history', 'md/batches', 'md/receipts', 'md/image'],
+    commands: ['md/document', 'md/annotations', 'md/highlights', 'md/snapshots', 'md/history', 'md/batches', 'md/receipts', 'md/image'],
   }));
 
   ctx.effect(() => {

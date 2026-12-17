@@ -79,9 +79,16 @@ try {
   // A definite prompt rejection after dispatching records failed (and is not userConfirmed/accepted).
   const docNow = (await loadMarkdownDocument(file, { writeAllowed: true, workspaceRelPath: 'recovery.md' })).document;
   const afterConfirm = await getMarkdownAnnotations(docNow);
+  // v2.3: the confirmed annotation is submitted now, so the failed-branch drill
+  // needs a fresh draft (sent comments are immutable and cannot be re-batched).
+  const failStart = docNow.projection.T.indexOf('崩溃恢复');
+  const failDraft = await mutateMarkdownAnnotations(docNow, {
+    op: 'create', opId: 'op-rec-fail-draft', baseRevisionSha256: docNow.revisionSha256,
+    baseGeneration: afterConfirm.generation, start: failStart, end: failStart + 4, body: '失败分支草稿',
+  });
   const b2 = await createMarkdownBatch(docNow, {
-    baseRevisionSha256: docNow.revisionSha256, baseGeneration: afterConfirm.generation,
-    annotationIds: [afterConfirm.annotations[0].id], generalNote: '失败回执分支',
+    baseRevisionSha256: docNow.revisionSha256, baseGeneration: failDraft.generation,
+    annotationIds: [failDraft.annotation.id], generalNote: '失败回执分支',
   });
   await recordMarkdownReceipt((await loadMarkdownDocument(file, { writeAllowed: true, workspaceRelPath: 'recovery.md' })).document, { batchId: b2.batchId, type: 'dispatching' });
   const failed = await recordMarkdownReceipt((await loadMarkdownDocument(file, { writeAllowed: true, workspaceRelPath: 'recovery.md' })).document, { batchId: b2.batchId, type: 'failed', message: 'simulated prompt rejection' });

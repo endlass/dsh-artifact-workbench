@@ -206,7 +206,10 @@ try {
   const batchDir = join(wb, 'batches', batchId);
   for (const file of ['packet.json', 'pre-snapshot.json', 'events.jsonl']) assert.equal(await exists(join(batchDir, file)), true);
   const packet = JSON.parse(await readFile(join(batchDir, 'packet.json'), 'utf8'));
-  assert.equal(packet.protocolVersion, 'dsh-review-packet@1');
+  assert.equal(packet.protocolVersion, 'dsh-review-packet@2');
+  assert.equal(packet.instructionVersion, 'dsh-review-instruction@3');
+  assert.equal(packet.annotations[0].kind, 'comment');
+  assert.equal(packet.annotations[0].scope, 'quote');
   assert.equal(packet.document.workspaceRelPath, '笔记 文档.md');
   assert.equal(packet.document.revisionSha256, baseRevision);
   assert.equal(packet.annotations[0].exact, '第一段 alpha');
@@ -233,13 +236,18 @@ try {
   assert.deepEqual(ev2.map((e) => e.type), ['prepared', 'dispatching', 'accepted']);
   assert.equal(ev2[2].requestId, 'req-123');
   const dupAccept = await call('POST', '/md/receipts', { sessionId, path: docPath, batchId, type: 'accepted' });
-  assert.equal(dupAccept.status, 409);
-  ok('receipt state machine: prepared→dispatching→accepted; accepted marks only referenced draft annotations submitted');
+  assert.equal(dupAccept.status, 200);
+  assert.equal(dupAccept.body.repaired, true);
+  assert.equal(dupAccept.body.event.seq, 3);
+  assert.equal((await readFile(join(batchDir, 'events.jsonl'), 'utf8')).trim().split('\n').length, 3);
+  ok('receipt state machine: prepared→dispatching→accepted; duplicate accepted is an idempotent repair (no duplicate event)');
 
   const genAfterAccept = afterAccept.body.generation;
+  const draftAnn = afterAccept.body.annotations.find((a) => a.businessStatus === 'draft');
+  assert.ok(draftAnn, 'an unreferenced draft exists for the second batch');
   const batch2 = await call('POST', '/md/batches', {
     sessionId, path: docPath, baseRevisionSha256: baseRevision, baseGeneration: genAfterAccept,
-    annotationIds: [ann.id], generalNote: '第二轮',
+    annotationIds: [draftAnn.id], generalNote: '第二轮',
   });
   assert.equal(batch2.status, 200, batch2.text);
   assert.notEqual(batch2.body.batchId, batchId);
@@ -249,21 +257,56 @@ try {
 
   const noteOnly = await call('POST', '/md/batches', {
     sessionId, path: docPath, baseRevisionSha256: baseRevision, baseGeneration: genAfterAccept,
-    annotationIds: [], generalNote: '只有补充想法',
+    annotationIds: [], generalNote: '只有本轮审阅说明',
   });
   assert.equal(noteOnly.status, 200);
 
+  // A2/A3: a second batch cannot reuse an in-flight draft; approval is blocked while batches are open.
+  const blockedBatch = await call('POST', '/md/batches', {
+    sessionId, path: docPath, baseRevisionSha256: baseRevision, baseGeneration: genAfterAccept,
+    annotationIds: [draftAnn.id], generalNote: '重复占用',
+  });
+  assert.equal(blockedBatch.status, 409, blockedBatch.text);
+  assert.equal(blockedBatch.body.code, 'annotation-in-flight');
+  const approveBlocked = await call('POST', '/md/annotations', {
+    sessionId, path: docPath, op: 'approve', opId: 'op-approve-blocked',
+    baseRevisionSha256: baseRevision, baseGeneration: genAfterAccept, author: { name: 'Tester' },
+  });
+  assert.equal(approveBlocked.status, 409, approveBlocked.text);
+  assert.equal(approveBlocked.body.code, 'approval-blocked');
+  ok('in-flight batch occupancy blocks duplicate send and sign-off until receipts settle');
+
+  for (const b of [batch2, noteOnly]) {
+    const d = await call('POST', '/md/receipts', { sessionId, path: docPath, batchId: b.body.batchId, type: 'dispatching' });
+    assert.equal(d.status, 200, d.text);
+    const a = await call('POST', '/md/receipts', { sessionId, path: docPath, batchId: b.body.batchId, type: 'accepted', requestId: 'req-' + b.body.batchId.slice(2, 8) });
+    assert.equal(a.status, 200, a.text);
+  }
+  const beforeApprove = await call('GET', '/md/annotations', undefined, { sessionId, path: docPath });
+  assert.equal(beforeApprove.body.annotations.every((a) => a.businessStatus === 'submitted' && a.location.state === 'bound'), true);
+
+  // A4: local sign-off is allowed with true zero pending drafts, but open submitted comments need explicit ack.
+  const approveNoAck = await call('POST', '/md/annotations', {
+    sessionId, path: docPath, op: 'approve', opId: 'op-approve-noack',
+    baseRevisionSha256: baseRevision, baseGeneration: beforeApprove.body.generation,
+    author: { name: 'Tester' },
+  });
+  assert.equal(approveNoAck.status, 409, approveNoAck.text);
+  assert.equal(approveNoAck.body.code, 'open-submitted-confirmation-required');
   const approve = await call('POST', '/md/annotations', {
     sessionId, path: docPath, op: 'approve', opId: 'op-approve-1',
-    baseRevisionSha256: baseRevision, baseGeneration: genAfterAccept,
-    annotationIds: [ann.id], author: { name: 'Tester' },
+    baseRevisionSha256: baseRevision, baseGeneration: beforeApprove.body.generation,
+    acknowledgeOpenSubmitted: true, annotationIds: [ann.id], author: { name: 'Tester' },
   });
   assert.equal(approve.status, 200, approve.text);
   assert.equal(approve.body.approval.revisionSha256, baseRevision);
+  assert.equal(approve.body.approval.openSubmittedAcknowledged, true);
   assert.equal(JSON.stringify(approve.body.approval.annotationRefs).includes(ann.id), true);
   const afterApproval = await call('GET', '/md/annotations', undefined, { sessionId, path: docPath });
   assert.equal(afterApproval.body.approval.revisionSha256, baseRevision);
-  ok('POST md/annotations op=approve writes approvals/<revision>.json and is read back');
+  assert.equal(afterApproval.body.approval.approvalId, approve.body.approval.approvalId);
+  assert.equal(await exists(join(wb, 'approvals', 'events.jsonl')), true);
+  ok('v2.3 approve: server blocks open submitted unless acknowledged; append-only approvals/events.jsonl is read back');
 
   // File version change: annotations must become pending (no auto-rebind), approval must expire.
   await writeFile(docPath, `${docText}\n新增一段。\n`, 'utf8');

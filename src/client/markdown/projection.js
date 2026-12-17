@@ -80,6 +80,72 @@ export function codePointSlice(text, start, end) {
   return points.slice(start, end).join('');
 }
 
+// A8: one linear index per projection (non-enumerable, not part of the hash).
+// The same index is reused by every validateOrigin/createOrigin call and by
+// the view's decoration/slicing helpers; a new projection gets a new index.
+let projectionIndexBuildCount = 0;
+const projectionIndexCache = new WeakMap();
+
+export function getProjectionIndexBuildCount() { return projectionIndexBuildCount; }
+
+function buildProjectionIndex(text) {
+  projectionIndexBuildCount += 1;
+  const cpCount = codePointLength(text);
+  const cpToUtf16 = new Uint32Array(cpCount + 1);
+  const utf16ToCp = new Uint32Array(text.length + 1);
+  let cp = 0;
+  let u16 = 0;
+  while (u16 < text.length) {
+    cpToUtf16[cp] = u16;
+    utf16ToCp[u16] = cp;
+    const c = text.codePointAt(u16);
+    u16 += c > 0xffff ? 2 : 1;
+    cp += 1;
+  }
+  cpToUtf16[cp] = u16;
+  utf16ToCp[text.length] = cp;
+
+  const graphemeStarts = new Set([0, cpCount]);
+  if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+    const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+    for (const part of segmenter.segment(text)) {
+      graphemeStarts.add(utf16ToCp[part.index]);
+    }
+  } else {
+    for (let i = 0; i < text.length; i += 1) {
+      const unit = text.charCodeAt(i);
+      if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < text.length) {
+        const next = text.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+      }
+      graphemeStarts.add(utf16ToCp[i + 1]);
+    }
+  }
+  return { cpToUtf16, utf16ToCp, graphemeStarts, codePointLength: cpCount };
+}
+
+/** Reuse (or lazily create) the non-enumerable index for a projection. */
+export function ensureProjectionIndex(projection) {
+  if (projection && projection.index) return projection.index;
+  let index = projectionIndexCache.get(projection);
+  if (!index) {
+    index = buildProjectionIndex(projection.T);
+    projectionIndexCache.set(projection, index);
+    try {
+      Object.defineProperty(projection, 'index', { value: index, enumerable: false, configurable: true });
+    } catch { /* frozen projection: WeakMap still caches it */ }
+  }
+  return index;
+}
+
+/** Project a code-point range without copying the whole T (uses the cached map). */
+export function sliceProjection(projection, start, end) {
+  const index = ensureProjectionIndex(projection);
+  const a = Math.max(0, Math.min(Number.isInteger(start) ? start : 0, index.codePointLength));
+  const b = Math.max(a, Math.min(Number.isInteger(end) ? end : 0, index.codePointLength));
+  return projection.T.slice(index.cpToUtf16[a], index.cpToUtf16[b]);
+}
+
 /** UTF-16 index -> code point index (clamped). */
 export function utf16ToCodePoint(text, utf16Index) {
   return codePointLength(text.slice(0, utf16Index));
@@ -213,13 +279,21 @@ function inlineFlatten(inlineToken) {
   return { text: parts.join(''), objects, runs };
 }
 
-function pushBlock(units, block) {
-  units.push({ unit: 'block', block });
+function pushBlock(units, block, hint) {
+  units.push({ unit: 'block', block, ...(hint ? { hint } : {}) });
+}
+
+function listStart(token) {
+  if (!token || typeof token.attrGet !== 'function') return 1;
+  const value = token.attrGet('start');
+  const number = Number(value);
+  return Number.isInteger(number) ? number : 1;
 }
 
 function scanTokens(tokens) {
   const units = [];
-  let listItemDepth = 0;
+  const listStack = [];
+  let blockquoteDepth = 0;
   let tableIndex = 0;
   let i = 0;
   let maxNesting = 0;
@@ -228,6 +302,25 @@ function scanTokens(tokens) {
     if (token.nesting > 0) depth += 1;
     else if (token.nesting < 0) depth -= 1;
     if (depth > maxNesting) maxNesting = depth;
+  }
+
+  // Layout-only hints.  They are collected OUTSIDE the block objects and are
+  // never part of digestSource / projectionSha256.
+  function takeHint() {
+    const hint = {};
+    const list = listStack[listStack.length - 1];
+    if (list && list.currentItem) {
+      const item = list.currentItem;
+      hint.list = {
+        depth: listStack.length,
+        ordered: list.ordered,
+        index: item.index,
+        continuation: item.hasBlock === true,
+      };
+      item.hasBlock = true;
+    }
+    if (blockquoteDepth > 0) hint.blockquoteDepth = blockquoteDepth;
+    return Object.keys(hint).length > 0 ? hint : null;
   }
 
   while (i < tokens.length) {
@@ -240,13 +333,14 @@ function scanTokens(tokens) {
         pushBlock(units, {
           blockType: 'heading', text: flat.text, sourceLines: linesOf(token.map),
           heading: { level }, objects: flat.objects, inlineRuns: flat.runs,
-        });
+        }, takeHint());
         i += 3;
         break;
       }
       case 'paragraph_open': {
         const flat = inlineFlatten(tokens[i + 1]);
         const sourceLines = linesOf(token.map);
+        const hint = takeHint();
         if (flat.text.length === 0) {
           // An image-only paragraph is an opaque gap, not an empty leaf block.
           if (flat.objects.length === 0) {
@@ -258,33 +352,61 @@ function scanTokens(tokens) {
           }
         } else {
           pushBlock(units, {
-            blockType: listItemDepth > 0 ? 'list_item_paragraph' : 'paragraph',
+            blockType: listStack.length > 0 ? 'list_item_paragraph' : 'paragraph',
             text: flat.text, sourceLines, objects: flat.objects, inlineRuns: flat.runs,
-          });
+          }, hint);
         }
         i += 3;
         break;
       }
-      case 'list_item_open':
-        listItemDepth += 1;
+      case 'list_item_open': {
+        const list = listStack[listStack.length - 1];
+        if (list) {
+          const index = list.next;
+          list.next += 1;
+          list.currentItem = { index, hasBlock: false };
+        }
         i += 1;
         break;
-      case 'list_item_close':
-        listItemDepth = Math.max(0, listItemDepth - 1);
+      }
+      case 'list_item_close': {
+        const list = listStack[listStack.length - 1];
+        if (list) list.currentItem = null;
         i += 1;
         break;
+      }
       case 'bullet_list_open':
+      case 'ordered_list_open': {
+        const ordered = token.type === 'ordered_list_open';
+        const start = ordered ? listStart(token) : 1;
+        listStack.push({
+          ordered, start, next: start, currentItem: null,
+          markup: token.markup || (ordered ? '.' : '-'),
+        });
+        i += 1;
+        break;
+      }
       case 'bullet_list_close':
-      case 'ordered_list_open':
-      case 'ordered_list_close':
+      case 'ordered_list_close': {
+        listStack.pop();
+        i += 1;
+        break;
+      }
       case 'blockquote_open':
+        blockquoteDepth += 1;
+        i += 1;
+        break;
       case 'blockquote_close':
+        blockquoteDepth = Math.max(0, blockquoteDepth - 1);
+        i += 1;
+        break;
       case 'hr':
         i += 1;
         break;
       case 'fence':
       case 'code_block': {
         const info = String(token.info || '').trim().split(/\s+/)[0].toLowerCase();
+        const hint = takeHint();
         if (token.type === 'fence' && info === 'mermaid') {
           units.push({ unit: 'opaque', objectKind: 'mermaid_fence', content: token.content || '', sourceLines: linesOf(token.map) });
         } else {
@@ -292,12 +414,13 @@ function scanTokens(tokens) {
             blockType: 'code_block', text: token.content || '',
             sourceLines: linesOf(token.map), objects: [],
             code: { language: info || null, fenced: token.type === 'fence' },
-          });
+          }, hint);
         }
         i += 1;
         break;
       }
       case 'table_open': {
+        const tableHint = takeHint();
         let j = i + 1;
         let row = -1;
         let col = -1;
@@ -320,7 +443,7 @@ function scanTokens(tokens) {
             pushBlock(units, {
               blockType: 'table_cell', text: flat.text, sourceLines: linesOf(rowMap),
               cell: { row, col }, tableIndex, objects: flat.objects, inlineRuns: flat.runs,
-            });
+            }, tableHint ? { ...tableHint, ...(tableHint.list ? { list: { ...tableHint.list } } : {}) } : null);
           }
           j += 1;
         }
@@ -388,6 +511,7 @@ export async function projectMarkdown(rawBytes) {
   const blocks = [];
   const boundaries = [{ at: 0, kind: 'start' }];
   const objects = [];
+  const layoutHints = {};
   const headingCounts = new Map();
   let T = '';
   let at = 0;
@@ -417,6 +541,7 @@ export async function projectMarkdown(rawBytes) {
     block.blockIndex = blocks.length;
     block.blockId = `b${block.blockIndex}`;
     block.tStart = at;
+    if (unit.hint) layoutHints[block.blockId] = unit.hint;
     block.tEnd = at + codePointLength(block.text);
     if (block.blockType === 'heading') {
       const key = `${block.heading.level}\u0000${block.text}`;
@@ -441,6 +566,8 @@ export async function projectMarkdown(rawBytes) {
   boundaries.push({ at, kind: 'end' });
 
   const parserConfigSha256 = await sha256Hex(canonicalJson(PARSER_PROFILE));
+  // layoutHints is deliberately OUTSIDE digestSource: pure presentation hints
+  // cannot alter md-T-v1, T, blocks, boundaries or projectionSha256.
   const projection = {
     projectionVersion: PROJECTION_VERSION,
     parser: PARSER_PROFILE,
@@ -450,6 +577,7 @@ export async function projectMarkdown(rawBytes) {
     blocks,
     boundaries,
     objects,
+    layoutHints,
     tokenCount: tokens.length,
     maxNesting: scanned.maxNesting,
   };
@@ -465,6 +593,7 @@ export async function projectMarkdown(rawBytes) {
     maxNesting: projection.maxNesting,
   };
   projection.projectionSha256 = await sha256Hex(canonicalJson(digestSource));
+  ensureProjectionIndex(projection);
   return { ok: true, projection };
 }
 
@@ -496,9 +625,9 @@ function structuralSeparatorPositions(projection, start, end) {
   return positions;
 }
 
-function textWithoutStructuralSeparators(T, projection, start, end) {
+function textWithoutStructuralSeparators(projection, start, end) {
   const structural = new Set(structuralSeparatorPositions(projection, start, end));
-  const points = Array.from(T).slice(start, end);
+  const points = Array.from(sliceProjection(projection, start, end));
   let out = '';
   for (let i = 0; i < points.length; i += 1) {
     if (!structural.has(start + i)) out += points[i];
@@ -523,11 +652,13 @@ function visibleGraphemeCount(text) {
 
 /**
  * Build an immutable selection origin for [start,end) (code point offsets in T).
- * Throws TextQuoteError(code) for illegal selections.
+ * Throws TextQuoteError(code) for illegal selections.  A8: uses the shared
+ * linear grapheme/code-point index, never re-scans the whole T per call.
  */
 export async function createOrigin(projection, options) {
   const { start, end } = options;
-  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > codePointLength(projection.T)) {
+  const index = ensureProjectionIndex(projection);
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > index.codePointLength) {
     throw new TextQuoteError('invalid-selection', 'selection out of range');
   }
   for (const object of projection.objects || []) {
@@ -541,12 +672,12 @@ export async function createOrigin(projection, options) {
     }
   }
   const T = projection.T;
-  const boundaries = graphemeBoundaries(T);
+  const boundaries = index.graphemeStarts;
   if (!boundaries.has(start) || !boundaries.has(end)) {
     throw new TextQuoteError('invalid-selection', 'selection splits a grapheme cluster');
   }
-  const exact = codePointSlice(T, start, end);
-  const visibleText = textWithoutStructuralSeparators(T, projection, start, end);
+  const exact = sliceProjection(projection, start, end);
+  const visibleText = textWithoutStructuralSeparators(projection, start, end);
   if (visibleGraphemeCount(visibleText) < 2) {
     throw new TextQuoteError('invalid-selection', 'selection needs at least 2 visible grapheme clusters');
   }
@@ -563,7 +694,7 @@ export async function createOrigin(projection, options) {
     const segment = {
       start: segStart,
       end: segEnd,
-      exact: codePointSlice(T, segStart, segEnd),
+      exact: sliceProjection(projection, segStart, segEnd),
       blockId: block.blockId,
       blockIndex: block.blockIndex,
       blockType: block.blockType,
@@ -581,7 +712,7 @@ export async function createOrigin(projection, options) {
   if (segments.length > LIMITS.maxSegments) {
     throw new TextQuoteError('selection-too-long', `segments exceed ${LIMITS.maxSegments}`);
   }
-  if (textWithoutStructuralSeparators(T, projection, start, end) !== segments.map((s) => s.exact).join('')) {
+  if (textWithoutStructuralSeparators(projection, start, end) !== segments.map((s) => s.exact).join('')) {
     throw new TextQuoteError('invalid-selection', 'segments do not cover the selected text exactly');
   }
 
@@ -591,12 +722,12 @@ export async function createOrigin(projection, options) {
     return candidate;
   })();
   const suffixEnd = (() => {
-    let candidate = Math.min(codePointLength(T), end + LIMITS.maxPrefixSuffixCodePoints);
+    let candidate = Math.min(index.codePointLength, end + LIMITS.maxPrefixSuffixCodePoints);
     while (candidate > end && !boundaries.has(candidate)) candidate -= 1;
     return candidate;
   })();
-  const prefix = codePointSlice(T, prefixStart, start);
-  const suffix = codePointSlice(T, end, suffixEnd);
+  const prefix = sliceProjection(projection, prefixStart, start);
+  const suffix = sliceProjection(projection, end, suffixEnd);
 
   const origin = {
     schema: 'md-text-quote@1',
@@ -616,47 +747,60 @@ export async function createOrigin(projection, options) {
   return origin;
 }
 
-/** Validate an origin against a projection; returns {ok, errors[]} (never mutates). */
-export async function validateOrigin(projection, origin) {
+function sameValue(a, b) { return canonicalJson(a === undefined ? null : a) === canonicalJson(b === undefined ? null : b); }
+
+/**
+ * Validate an origin against a projection; returns {ok, errors[]} (never mutates).
+ * A1.3: rebuild every segment from the current T and compare blockId, blockType,
+ * range, cell and sourceLines — never trust sidecar-declared location metadata.
+ * options.docId / options.workspaceRelPath (when supplied by the host) are
+ * compared as well; docId is always required on the origin.
+ */
+export async function validateOrigin(projection, origin, options = {}) {
   const errors = [];
   const fail = (message) => errors.push(message);
   if (!origin || origin.schema !== 'md-text-quote@1') fail('schema');
   if (!origin || origin.projectionVersion !== projection.projectionVersion) fail('projectionVersion');
   if (!origin || origin.projectionSha256 !== projection.projectionSha256) fail('projectionSha256');
   if (!origin || origin.revisionSha256 !== projection.revisionSha256) fail('revisionSha256');
+  if (!origin || typeof origin.docId !== 'string' || origin.docId.length === 0) fail('docId');
+  if (options.docId !== undefined && origin && origin.docId !== options.docId) fail('docId');
+  if (options.workspaceRelPath !== undefined && origin && origin.workspaceRelPath !== undefined
+    && origin.workspaceRelPath !== options.workspaceRelPath) fail('workspaceRelPath');
   if (!origin || !Number.isInteger(origin.start) || !Number.isInteger(origin.end)) {
     fail('range'); return { ok: false, errors };
   }
-  const T = projection.T;
-  if (origin.start < 0 || origin.end <= origin.start || origin.end > codePointLength(T)) {
+  const index = ensureProjectionIndex(projection);
+  if (origin.start < 0 || origin.end <= origin.start || origin.end > index.codePointLength) {
     fail('range'); return { ok: false, errors };
   }
-  const exact = codePointSlice(T, origin.start, origin.end);
-  if (origin.exact !== exact) fail('exact');
-  if (origin.exactSha256 !== await sha256Hex(exact)) fail('exactSha256');
-  if (codePointLength(origin.exact) !== codePointLength(exact)) fail('exact-length');
-  const bounds = graphemeBoundaries(T);
-  if (!bounds.has(origin.start) || !bounds.has(origin.end)) fail('grapheme-boundary');
-  for (const object of projection.objects || []) {
-    if (origin.start < object.at && object.at < origin.end) fail('opaque-boundary');
+  let rebuilt;
+  try {
+    rebuilt = await createOrigin(projection, {
+      docId: origin.docId,
+      ...(origin.workspaceRelPath !== undefined ? { workspaceRelPath: origin.workspaceRelPath } : {}),
+      start: origin.start, end: origin.end,
+    });
+  } catch (error) {
+    fail(error && error.code ? error.code : 'selection');
+    return { ok: false, errors };
   }
-  if (textWithoutStructuralSeparators(T, projection, origin.start, origin.end) !==
-      (Array.isArray(origin.segments) ? origin.segments.map((s) => s.exact).join('') : '')) fail('segments-coverage');
-  if (!Array.isArray(origin.segments) || origin.segments.length === 0) fail('segments-empty');
-  let previousEnd = origin.start;
-  for (const segment of origin.segments || []) {
-    if (!Number.isInteger(segment.start) || !Number.isInteger(segment.end)
-      || segment.start < origin.start || segment.end > origin.end || segment.end <= segment.start
-      || segment.start < previousEnd) { fail('segment-range'); break; }
-    if (segment.exact !== codePointSlice(T, segment.start, segment.end)) fail('segment-exact');
-    previousEnd = segment.end;
+  if (origin.exact !== rebuilt.exact) fail('exact');
+  if (origin.exactSha256 !== rebuilt.exactSha256) fail('exactSha256');
+  if (codePointLength(origin.exact) !== codePointLength(rebuilt.exact)) fail('exact-length');
+  if (origin.prefix !== undefined && origin.prefix !== rebuilt.prefix) fail('prefix');
+  if (origin.suffix !== undefined && origin.suffix !== rebuilt.suffix) fail('suffix');
+  const segments = Array.isArray(origin.segments) ? origin.segments : [];
+  if (segments.length === 0) fail('segments-empty');
+  if (segments.length !== rebuilt.segments.length) fail('segments-count');
+  for (let i = 0; i < Math.min(segments.length, rebuilt.segments.length); i += 1) {
+    const got = segments[i] || {};
+    const want = rebuilt.segments[i];
+    for (const key of ['start', 'end', 'exact', 'blockId', 'blockType', 'localStart', 'localEnd']) {
+      if (got[key] !== want[key]) fail(`segment-${i}-${key}`);
+    }
+    if (!sameValue(got.cell, want.cell)) fail(`segment-${i}-cell`);
+    if (!sameValue(got.sourceLines, want.sourceLines)) fail(`segment-${i}-sourceLines`);
   }
-  if (origin.prefix !== undefined && (codePointLength(origin.prefix) > LIMITS.maxPrefixSuffixCodePoints
-    || origin.prefix !== codePointSlice(T, origin.start - codePointLength(origin.prefix), origin.start))) fail('prefix');
-  if (origin.suffix !== undefined && (codePointLength(origin.suffix) > LIMITS.maxPrefixSuffixCodePoints
-    || origin.suffix !== codePointSlice(T, origin.end, origin.end + codePointLength(origin.suffix)))) fail('suffix');
-  if (visibleGraphemeCount(textWithoutStructuralSeparators(T, projection, origin.start, origin.end)) < 2) fail('visible-graphemes');
-  if (codePointLength(origin.exact) > LIMITS.maxExactCodePoints) fail('exact-too-long');
-  if ((origin.segments || []).length > LIMITS.maxSegments) fail('segments-too-many');
   return { ok: errors.length === 0, errors };
 }
