@@ -37,7 +37,8 @@ export function sourceDigest() {
   const hash = createHash('sha256');
   const files = walkFiles(join(ROOT, 'src/client'))
     .map((file) => [relative(ROOT, file).split(sep).join('/'), file])
-    .sort((a, b) => a[0].localeCompare(b[0], 'en'));
+    // Code-unit order, not localeCompare: Windows/macOS locales must produce the same banner.
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   for (const [rel, file] of files) {
     hash.update(rel);
     hash.update('\0');
