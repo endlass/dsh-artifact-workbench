@@ -13,6 +13,19 @@ record `seenDeckSha`, split old/unknown records out of current candidates into
 lock), and recheck the live annotation list before packing. Old open comments
 can no longer be silently carried into a changed H5 page.
 
+**Phase 1B — Markdown learning and review actions.** Right-click/shortcut
+offers 加入对话 (plus 通俗解释 / 翻成中文), 记重点, 提修改 and 复制. Conversation
+quotes use only the bare filename and selected text; safe host `insertQuote`
+keeps the draft/selection/attachments, with an explicit-copy fallback on
+failure. Highlights are personal and never sent unless checked and previewed;
+sharing them creates no comment and deletes nothing. `当前 / 历史` is a pure
+client derivation: old sent comments move to History with zero manual
+resolution, old drafts and unsent inputs wait in 上次没发, old anchors draw no
+current marks, and 再提一次 creates a new current document-scope draft marked
+「来自旧版」. 签收 lives only in ⓘ and explains blockers on demand. The
+sidebar/confirm/menu/view/send code is split into small modules; index.js stays
+under 1,500 lines.
+
 ## Unreleased — 2026-12-17
 
 **Related-shape anchors verify identity before accepting a shape id (B-01).**

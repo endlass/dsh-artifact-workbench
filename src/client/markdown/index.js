@@ -11,8 +11,16 @@
  */
 import { codePointLength, codePointSlice, utf16ToCodePoint, createOrigin } from './projection.js';
 import { buildReviewMessage } from './review-message.js';
-import { deriveReviewState, annotationScope, annotationVisibility, annotationDisposition, hasPromptAcceptance } from './review-state.js';
+import { annotationScope, hasPromptAcceptance } from './review-state.js';
 import { sliceBlocks, buildFragmentIndex } from './slices.js';
+import { deriveReviewView, describeSignoffBlockers } from './review-view.js';
+import { conversationPrompt, conversationSummary, highlightDigest, renderContextMenu } from './context-menu.js';
+import { renderSidebar, renderSelectionBubble } from './sidebar.js';
+import { renderConfirm } from './confirm.js';
+import {
+  selectedDraftIds, selectionGuard, selectedHighlights, captureUnsentInputs, readUnsent, appendUnsent,
+  dropUnsent, unsentStorageKey, oldVersionBody, renderBottomBar, browserStore,
+} from './send-flow.js';
 
 const MD_NS = 'dsh-artifact-workbench-md';
 const RENDERER_ID = 'dsh-artifact-workbench/md';
@@ -31,34 +39,20 @@ const TEXT = {
   fullscreen: '沉浸阅读',
   exitFullscreen: '退出全屏',
   review: '批注',
-  pending: '待发送',
-  draft: '草稿',
-  submitted: '已提交',
-  bound: '已绑定',
-  pendingLoc: '待核对',
   unavailable: '批注不可用，正文只读',
   outside: '工作区外：正文只读，不保存批注',
-  noAnnotations: '还没有批注。选中正文 ≥2 个可见字素簇即可添加。',
-  addAnnotation: '添加批注',
-  save: '保存批注',
+  save: '保存修改意见',
   cancel: '取消',
-  notePlaceholder: '本轮审阅说明（可选，随上方待发送项一起发出）',
-  submit: '发给当前 Agent',
-  approve: '定稿通过',
-  alreadyApproved: '✓ 当前版已定稿',
+  approve: '签收此版（本地）',
+  alreadyApproved: '✓ 当前版已签收',
   sending: '提交中…',
   saved: '已保存批注',
   submittedOk: '已受理（accepted）· 等待 Agent 处理结果',
   sendingUnknown: '发送结果待核实（unknown），不会自动重发',
   stale: '文件或批注已更新（409 stale），已重新读取，请重试',
-  emptyDraft: '没有待提交批注，也没有补充想法',
-  draftBlocksApprove: '还有未发送草稿或待核对旧批注，不能定稿',
   notWritable: '当前文档只读，不能保存批注',
-  noRequired: '需要至少 2 个可见字素簇',
-  prevVersion: '文档已自动更新至新版（无需手动刷新）',
-  approvalExpired: '文件已改版：旧批准失效，批注待人工确认',
-  packetTooLarge: 'ReviewPacket 超过 32 KiB / 24,000 码点预算，请拆成多批',
-  sourceUnavailable: 'Mermaid / 图片占位：Gate 1 仅安全展示源码与占位，不做实图渲染',
+  prevVersion: '文档已更新至新版；旧记录归入历史，未自动核销',
+  approvalExpired: '文件已改版：旧签收已失效',
 };
 
 let h = null;
@@ -207,7 +201,6 @@ function createMarkdownModule(require, cssText = '') {
     const fullscreenReturnRef = React.useRef(null);
     const seqRef = React.useRef(0);
     const stateRef = React.useRef(null);
-    const autoUpdatedRef = React.useRef(null);
     const fragmentIndexRef = React.useRef({});
 
     const stateHook = React.useState({ phase: 'loading', data: null, error: null });
@@ -248,8 +241,18 @@ function createMarkdownModule(require, cssText = '') {
     const docNoteBody = docNoteBodyHook[0]; const setDocNoteBody = docNoteBodyHook[1];
     const sideOpenHook = React.useState(false);
     const sideOpen = sideOpenHook[0]; const setSideOpen = sideOpenHook[1];
-    const showResolvedHook = React.useState(false);
-    const showResolved = showResolvedHook[0]; const setShowResolved = showResolvedHook[1];
+    const viewTabHook = React.useState('current');
+    const viewTab = viewTabHook[0]; const setViewTab = viewTabHook[1];
+    const draftChecksHook = React.useState({});
+    const draftChecks = draftChecksHook[0]; const setDraftChecks = draftChecksHook[1];
+    const highlightChecksHook = React.useState({});
+    const highlightChecks = highlightChecksHook[0]; const setHighlightChecks = highlightChecksHook[1];
+    const carryoverHook = React.useState([]);
+    const carryover = carryoverHook[0]; const setCarryover = carryoverHook[1];
+    const reselectHook = React.useState('');
+    const reselectBody = reselectHook[0]; const setReselectBody = reselectHook[1];
+    const latestTextRef = React.useRef({});
+    latestTextRef.current = { generalNote, selectionNote, docNoteBody, editBody, selection };
 
     function flash(message) {
       setToast(message || '');
@@ -271,21 +274,54 @@ function createMarkdownModule(require, cssText = '') {
         }
         const data = result.data;
         const previous = stateRef.current && stateRef.current.data;
+        const previousDoc = previous && previous.document;
+        const sameDoc = !!(previousDoc && previousDoc.sessionId === data.document.sessionId && previousDoc.docId === data.document.docId);
+        const changed = !previousDoc || !sameDoc || previousDoc.revisionSha256 !== data.document.revisionSha256;
+        const store = browserStore();
         setState({ phase: 'ok', data, error: null });
         activeReaderId = instanceId;
         if (content && typeof content.loaded === 'function') content.loaded(data.document.revisionSha256);
-        if (previous && previous.document && previous.document.revisionSha256 !== data.document.revisionSha256) {
-          autoUpdatedRef.current = data.document.revisionSha256;
+        if (changed) {
+          if (previousDoc) {
+            const captured = captureUnsentInputs({
+              revisionSha256: previousDoc.revisionSha256,
+              generalNote: latestTextRef.current.generalNote,
+              selectionNote: latestTextRef.current.selectionNote,
+              selectionExact: latestTextRef.current.selection && latestTextRef.current.selection.exact,
+              docNoteBody: latestTextRef.current.docNoteBody,
+              editingBody: latestTextRef.current.editBody,
+            });
+            if (captured.length) {
+              if (store) appendUnsent(store, unsentStorageKey(previousDoc.sessionId, previousDoc.docId), captured);
+              if (sameDoc) setCarryover(function (prev) {
+                const ids = new Set(prev.map(function (item) { return item.id; }));
+                return prev.concat(captured.filter(function (item) { return !ids.has(item.id); }));
+              });
+            }
+          }
+          if (store) {
+            const key = unsentStorageKey(data.document.sessionId, data.document.docId);
+            if (!sameDoc) setCarryover(readUnsent(store, key));
+            else if (!previousDoc) setCarryover(readUnsent(store, key));
+          } else if (!sameDoc) setCarryover([]);
           contextSeqRef.current += 1;
           setSelection(null);
+          setSelectionNote('');
+          setGeneralNote('');
+          setDocNoteOpen(false);
+          setDocNoteBody('');
+          setEditBody('');
+          setEditingId(null);
           setContextMenu(null);
           setConfirmState(null);
-          setEditingId(null);
-          flash(t('prevVersion'));
-        } else if (!previous) {
-          autoUpdatedRef.current = null;
+          setDraftChecks({});
+          setHighlightChecks({});
+          setViewTab('current');
+          setReselectBody('');
+          if (previousDoc && previousDoc.revisionSha256 !== data.document.revisionSha256) flash(t('prevVersion'));
+        } else if (previous && previous.approval && !data.approval) {
+          flash(t('approvalExpired'));
         }
-        if (previous && previous.approval && !data.approval) flash(t('approvalExpired'));
       }).catch(function (error) {
         if (seq !== seqRef.current) return;
         setState({ phase: 'error', data: null, error: { message: String(error && error.message || error), code: 'network' } });
@@ -400,20 +436,19 @@ function createMarkdownModule(require, cssText = '') {
     const highlightsByBlock = React.useMemo(function () {
       const map = {};
       if (state.phase !== 'ok') return map;
-      for (const annotation of state.data.annotations || []) {
+      const view = deriveReviewView(state.data);
+      for (const annotation of view.currentDrafts.concat(view.currentSent)) {
         const location = annotation.location && annotation.location.state;
         if (!annotation.origin || !Array.isArray(annotation.origin.segments)) continue;
         if (location !== 'bound') continue;
         if (annotationScope(annotation) !== 'quote') continue;
-        if (annotationVisibility(annotation) === 'hidden') continue;
-        if (!showResolved && annotation.businessStatus === 'resolved') continue;
         for (const segment of annotation.origin.segments) {
           (map[segment.blockId] || (map[segment.blockId] = [])).push({
             start: segment.start, end: segment.end, id: annotation.id, location, kind: 'comment',
           });
         }
       }
-      for (const highlight of state.data.highlights || []) {
+      for (const highlight of view.currentHighlights) {
         const location = highlight.location && highlight.location.state;
         if (!highlight.origin || !Array.isArray(highlight.origin.segments)) continue;
         if (location !== 'bound') continue;
@@ -424,7 +459,7 @@ function createMarkdownModule(require, cssText = '') {
         }
       }
       return map;
-    }, [state, showResolved]);
+    }, [state]);
 
     function isDecorNode(node) {
       const el = node && node.nodeType === 1 ? node : node && node.parentElement;
@@ -613,6 +648,59 @@ function createMarkdownModule(require, cssText = '') {
       catch (error) { flash('复制失败，请手动复制'); }
     }
 
+    function offerConversation(text, summary) {
+      const actions = props.inputActions;
+      let inserted = false;
+      try {
+        inserted = !!(actions && typeof actions.insertQuote === 'function' && actions.insertQuote(text, summary));
+      } catch (error) { inserted = false; }
+      if (inserted) { flash('已填入输入框，尚未发送'); return true; }
+      setConfirmState({
+        kind: 'insert-fallback', title: '请手动复制这段引文',
+        message: '没有改动你的输入框或剪贴板。请复制后手动粘贴到当前会话输入框。', text,
+      });
+      return false;
+    }
+
+    function joinFromContext(template) {
+      const c = contextMenu;
+      if (!c || !c.canAnchor || busy) return;
+      const live = stateRef.current;
+      if (!live || live.phase !== 'ok' || !live.data || live.data.document.revisionSha256 !== c.revisionSha256) {
+        closeContext(); flash(t('stale')); return;
+      }
+      closeContext();
+      const fileName = basename(path);
+      offerConversation(conversationPrompt(c.exact, fileName, template), conversationSummary(fileName, template, c.exact));
+    }
+
+    function openHighlightPreview() {
+      if (busy) return;
+      const v = currentView();
+      const list = selectedHighlights(v.currentHighlights, highlightChecks);
+      if (!list.length) { flash('请先在侧栏勾选要整理的重点'); return; }
+      setConfirmState({ kind: 'highlight-preview', ids: list.map(function (h) { return h.id; }) });
+    }
+
+    function joinHighlightsConfirm(conf) {
+      setConfirmState(null);
+      const v = currentView();
+      const picked = new Set(conf.ids || []);
+      const list = v.currentHighlights.filter(function (h) { return picked.has(h.id); });
+      if (!list.length) { flash('这些重点已不可用，请重新勾选'); return; }
+      const fileName = basename(path);
+      const summary = { label: '重点整理 · ' + fileName, title: fileName, detail: '已选 ' + list.length + ' 条', body: list.map(function (h) { return h.origin ? h.origin.exact : ''; }).join('\n') };
+      offerConversation(highlightDigest(list, fileName), summary);
+    }
+
+    async function copyInsertFallback() {
+      const conf = confirmState;
+      if (!conf || conf.kind !== 'insert-fallback') return;
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') { flash('当前环境不支持写入剪贴板，请手动选择上方文字复制'); return; }
+      try { await navigator.clipboard.writeText(conf.text); setConfirmState(null); flash('已复制'); }
+      catch (error) { flash('复制失败，请手动选择上方文字复制'); }
+    }
+
     function openContextFromExplicitSelection() {
       activeReaderId = instanceId;
       const root = contentRef.current;
@@ -629,7 +717,8 @@ function createMarkdownModule(require, cssText = '') {
       if (!c || !c.writable || !c.canAnchor || busy) return;
       closeContext();
       setSelection({ start: c.start, end: c.end, exact: c.exact, rect: { left: c.x, top: c.y, bottom: c.y, right: c.x }, source: 'context' });
-      setSelectionNote('');
+      setSelectionNote(reselectBody || '');
+      setReselectBody('');
     }
 
     async function highlightFromContext() {
@@ -648,7 +737,7 @@ function createMarkdownModule(require, cssText = '') {
           flash(error.code === 'stale' ? t('stale') : ('高亮失败：' + error.message));
           return;
         }
-        flash('已添加高亮标注');
+        flash('已记重点（不会随修改意见发送）');
         await loadDocument();
       } catch (error) { flash('高亮失败：' + (error && error.message || error)); }
       finally { endBusy(); }
@@ -670,14 +759,6 @@ function createMarkdownModule(require, cssText = '') {
       finally { endBusy(); }
     }
 
-    function promoteHighlight(highlight) {
-      if (busy || !highlight) return;
-      const origin = highlight.origin;
-      if (!origin) return;
-      setEditingId(null); setEditBody('');
-      setSelection({ start: origin.start, end: origin.end, exact: origin.exact, rect: { left: 120, top: 120, bottom: 120, right: 120 }, source: 'highlight', highlightId: highlight.id, expectedVersion: highlight.version });
-      setSelectionNote('');
-    }
     function clearBrowserSelection() {
       try { window.getSelection().removeAllRanges(); } catch (error) { /* ignore */ }
     }
@@ -689,22 +770,12 @@ function createMarkdownModule(require, cssText = '') {
       if (!note) { flash('请填写批注内容'); return; }
       if (!beginBusy()) return;
       try {
-        let result;
-        if (selection.highlightId) {
-          result = await postJson('md/highlights', {
-            sessionId, path, op: 'promote', opId: newOpId('hl-promote'),
-            id: selection.highlightId, expectedVersion: selection.expectedVersion, body: note,
-            baseRevisionSha256: doc.revisionSha256, baseGeneration: state.data.highlightGeneration,
-            baseAnnotationGeneration: state.data.generation, author: { id: 'local', name: '我' },
-          });
-        } else {
-          result = await postJson('md/annotations', {
-            sessionId, path, op: 'create', opId: newOpId('op'),
-            baseRevisionSha256: doc.revisionSha256, baseGeneration: state.data.generation,
-            start: selection.start, end: selection.end, exact: selection.exact,
-            body: note, author: { id: 'local', name: '我' },
-          });
-        }
+        const result = await postJson('md/annotations', {
+          sessionId, path, op: 'create', opId: newOpId('op'),
+          baseRevisionSha256: doc.revisionSha256, baseGeneration: state.data.generation,
+          start: selection.start, end: selection.end, exact: selection.exact,
+          body: note, author: { id: 'local', name: '我' },
+        });
         if (!result.ok) {
           const error = apiError(result);
           flash(error.code === 'stale' ? t('stale') : ('保存失败：' + error.message));
@@ -720,12 +791,11 @@ function createMarkdownModule(require, cssText = '') {
       finally { endBusy(); }
     }
 
-    function currentReviewState() {
+    function currentView() {
       const live = stateRef.current;
       const data = live && live.data;
       if (!data) return null;
-      if (data.reviewState && Array.isArray(data.reviewState.sendableDraftIds)) return data.reviewState;
-      return deriveReviewState(data.annotations || [], { inFlightBatches: data.inFlightBatches || [] });
+      return deriveReviewView(data, { carryover });
     }
 
     function newBatchId() {
@@ -733,42 +803,112 @@ function createMarkdownModule(require, cssText = '') {
       catch (error) { return 'b_' + Date.now().toString(16).padStart(12, '0') + Math.random().toString(16).slice(2).padEnd(20, '0').slice(0, 20); }
     }
 
+    function toggleDraftCheck(id) {
+      setDraftChecks(function (prev) {
+        const next = Object.assign({}, prev);
+        if (next[id] === false) delete next[id]; else next[id] = false;
+        return next;
+      });
+      setConfirmState(function (prev) { return prev && prev.kind === 'send' ? Object.assign({}, prev, { batchId: newBatchId() }) : prev; });
+    }
+
+    function toggleHighlightCheck(id) {
+      setHighlightChecks(function (prev) { return Object.assign({}, prev, { [id]: !prev[id] }); });
+    }
+
+    function requestAgain(annotation) {
+      if (!annotation || busy) return;
+      setConfirmState({
+        kind: 'again', annotation, title: '再提一次',
+        message: '将原摘录和意见保存为当前版的一条「整篇修改意见」草稿，并注明「来自旧版」。原记录、原批次和历史都不改动；确认后可在草稿里继续编辑。',
+      });
+    }
+
+    async function doAgain(conf) {
+      setConfirmState(null);
+      if (busy || !state.data || !conf || !conf.annotation) return;
+      if (!beginBusy()) return;
+      try {
+        const old = conf.annotation;
+        const quote = old.origin ? old.origin.exact : '';
+        const body = oldVersionBody((quote ? '原摘录：\n' + quote + '\n\n' : '') + (old.body || ''));
+        const doc = state.data.document;
+        const result = await postJson('md/annotations', {
+          sessionId, path, op: 'create', opId: newOpId('op-again'), scope: 'document', body,
+          baseRevisionSha256: doc.revisionSha256, baseGeneration: state.data.generation,
+          author: { id: 'local', name: '我' },
+        });
+        if (!result.ok) { const error = apiError(result); flash(error.code === 'stale' ? t('stale') : ('再提一次失败：' + error.message)); if (error.code === 'stale') await loadDocument(); return; }
+        flash('已新建当前版草稿（来自旧版）');
+        await loadDocument();
+      } catch (error) { flash('再提一次失败：' + (error && error.message || error)); }
+      finally { endBusy(); }
+    }
+
+    async function copyAsDocumentDraft(body) {
+      if (busy || !state.data) return;
+      if (!beginBusy()) return;
+      try {
+        const doc = state.data.document;
+        const result = await postJson('md/annotations', {
+          sessionId, path, op: 'create', opId: newOpId('op-doc-copy'), scope: 'document', body: String(body || '').trim(),
+          baseRevisionSha256: doc.revisionSha256, baseGeneration: state.data.generation,
+          author: { id: 'local', name: '我' },
+        });
+        if (!result.ok) { const error = apiError(result); flash(error.code === 'stale' ? t('stale') : ('复制失败：' + error.message)); if (error.code === 'stale') await loadDocument(); return; }
+        flash('已复制为整篇修改意见草稿');
+        await loadDocument();
+      } catch (error) { flash('复制失败：' + (error && error.message || error)); }
+      finally { endBusy(); }
+    }
+
+    function discardCarryover(item) {
+      setCarryover(function (prev) { return prev.filter(function (x) { return x.id !== item.id; }); });
+      const store = browserStore();
+      if (store) dropUnsent(store, unsentStorageKey(sessionId, state.data.document.docId), [item.id]);
+    }
+
+    function reselectItem(body) {
+      setReselectBody(String(body || ''));
+      setViewTab('current');
+      flash('请在当前正文选中新位置，右键点「提修改」即可带回原意见文字');
+    }
+
     function requestSubmitDrafts() {
       if (busy || state.phase !== 'ok' || !state.data) return;
       const data = state.data; const doc = data.document;
       if (!doc.writeAllowed) { flash(t('notWritable')); return; }
-      const rs = currentReviewState();
-      const note = generalNote.trim();
-      if (!rs || (rs.sendableDraftIds.length === 0 && !note)) { flash(t('emptyDraft')); return; }
-      const parts = [];
-      if (rs.counts.sendableQuoteComments) parts.push(`${rs.counts.sendableQuoteComments} 条原文批注`);
-      if (rs.counts.sendableDocumentNotes) parts.push(`${rs.counts.sendableDocumentNotes} 条整篇附注`);
-      if (note) parts.push('1 条本轮审阅说明');
+      const view = currentView();
+      const ids = selectedDraftIds(view, draftChecks);
+      if (ids.length === 0) { flash('请先勾选至少 1 条可发草稿'); return; }
       setConfirmState({
-        kind: 'send', title: '发给当前 Agent',
-        message: `将向当前会话发送：${parts.join(' · ') || '0 项'}。发出后会启动真实 Agent 处理本轮批注。`,
-        noteText: note, annotationIds: rs.sendableDraftIds.slice(), batchId: newBatchId(),
+        kind: 'send', title: '发送前预览',
+        batchId: newBatchId(),
         baseRevisionSha256: doc.revisionSha256, baseGeneration: data.generation,
       });
     }
 
     async function doSubmitDrafts(conf) {
-      setConfirmState(null);
       if (busy || state.phase !== 'ok' || !conf) return;
+      const view = currentView();
+      const annotationIds = selectedDraftIds(view, draftChecks);
+      const guard = selectionGuard(annotationIds);
+      if (guard) { flash(guard); return; }
       if (!beginBusy()) return;
-      const note = conf.noteText || '';
+      const note = generalNote.trim();
       try {
         const batch = await postJson('md/batches', {
           sessionId, path, batchId: conf.batchId,
           baseRevisionSha256: conf.baseRevisionSha256, baseGeneration: conf.baseGeneration,
-          annotationIds: conf.annotationIds, generalNote: note,
+          annotationIds, generalNote: note,
         });
         if (!batch.ok) {
           const error = apiError(batch);
           flash(error.code === 'stale' ? t('stale') : ('提交失败：' + error.message));
-          if (error.code === 'stale') await loadDocument();
+          if (error.code === 'stale') { setConfirmState(null); await loadDocument(); }
           return;
         }
+        setConfirmState(null);
         const batchId = batch.data.batchId;
         const message = buildReviewMessage(batch.data.packet);
         if (!message.ok) { flash(message.error); return; }
@@ -789,6 +929,7 @@ function createMarkdownModule(require, cssText = '') {
         if (promptResult.ok) {
           flash(t('submittedOk'));
           setGeneralNote(function (prev) { return prev.trim() === note ? '' : prev; });
+          setDraftChecks({});
         } else if (promptResult.unknown) flash(t('sendingUnknown'));
         else flash('发送失败：' + String(promptResult.error || ''));
         await loadDocument();
@@ -801,26 +942,23 @@ function createMarkdownModule(require, cssText = '') {
       if (busy || state.phase !== 'ok' || !state.data) return;
       const data = state.data; const doc = data.document;
       if (!doc.writeAllowed) { flash(t('notWritable')); return; }
-      const rs = currentReviewState();
-      if (!rs) return;
-      if (rs.blockers.length > 0) {
-        const bits = [];
-        if (rs.counts.sendableDrafts) bits.push(`${rs.counts.sendableDrafts} 条草稿未发送`);
-        if (rs.counts.staleDrafts) bits.push(`${rs.counts.staleDrafts} 条旧版草稿`);
-        if (rs.counts.pendingBlocking) bits.push(`${rs.counts.pendingBlocking} 条旧版批注待核对`);
-        if (rs.counts.inFlightBatches) bits.push(`${rs.counts.inFlightBatches} 个在途批次`);
-        flash(bits.length ? ('不能定稿：' + bits.join('、')) : t('draftBlocksApprove'));
-        return;
-      }
-      if (rs.counts.openSubmittedBlocking > 0) {
+      const view = currentView();
+      if (!view) return;
+      const lines = describeSignoffBlockers(view);
+      if (lines.length > 0) {
         setConfirmState({
-          kind: 'approve-open', title: '仍有已发意见',
-          message: `当前版仍有 ${rs.counts.openSubmittedBlocking} 条已发意见未处理。本次只能签收当前文本，不会把它们标为已完成。`,
-          acknowledge: true,
+          kind: 'approve-blocked', title: '现在还不能签收此版', message: '请先处理以下阻断项：',
+          lines,
         });
         return;
       }
-      void doApprove(false);
+      const open = view.review.counts.openSubmittedBlocking || 0;
+      setConfirmState({
+        kind: 'approve', title: '签收当前版本（本地）',
+        message: '只在本机留下当前版本的签收记录，不发送消息，也不会自动核销、隐藏或改写任何意见。' +
+          (open ? ` 当前版仍有 ${open} 条已发意见；本次只签收当前文本，不把它们标为已处理。` : ''),
+        acknowledge: open > 0,
+      });
     }
 
     async function doApprove(acknowledge) {
@@ -842,7 +980,7 @@ function createMarkdownModule(require, cssText = '') {
           if (error.code === 'stale') await loadDocument();
           return;
         }
-        flash('已定稿通过');
+        flash('已签收当前版本（本地）');
         await loadDocument();
       } catch (error) { flash('定稿失败：' + (error && error.message || error)); }
       finally { endBusy(); }
@@ -874,7 +1012,7 @@ function createMarkdownModule(require, cssText = '') {
       if (annotation.businessStatus === 'draft' || annotation.businessStatus === 'resolved') { void doDelete(annotation, null); return; }
       setConfirmState({
         kind: 'delete', annotation, title: '移除这条已发意见？',
-        message: '仅隐藏会保留留痕并继续阻断定稿（仍可从待核对找回）；「放弃并移除」才会退出待核对。历史批次与回执不会被改写。',
+        message: '仅隐藏会保留留痕并继续阻断签收，且不再出现在常规列表；「放弃并移除」才会结束阻断。历史批次与回执不会被改写。',
       });
     }
 
@@ -906,32 +1044,14 @@ function createMarkdownModule(require, cssText = '') {
           baseGeneration: state.data.generation, author: { id: 'local', name: '我' },
         });
         if (!result.ok) { const error = apiError(result); flash(error.code === 'stale' ? t('stale') : ('标记失败：' + error.message)); if (error.code === 'stale') await loadDocument(); return; }
-        flash('已标记为已核对'); await loadDocument();
+        flash('已标记为已处理'); await loadDocument();
       } catch (error) { flash('标记失败：' + (error && error.message || error)); }
-      finally { endBusy(); }
-    }
-
-    async function resolveAllPending() {
-      if (busy || !state.data) return;
-      const rs = currentReviewState();
-      if (!rs || !rs.pendingBlocking || rs.pendingBlocking.length === 0) return;
-      const items = rs.pendingBlocking.map(function (a) { return { id: a.id, expectedVersion: a.version }; });
-      if (!beginBusy()) return;
-      try {
-        const result = await postJson('md/annotations', {
-          sessionId, path, op: 'resolve', opId: newOpId('op-resolve-all'), items,
-          baseRevisionSha256: state.data.document.revisionSha256, baseGeneration: state.data.generation,
-          author: { id: 'local', name: '我' },
-        });
-        if (!result.ok) { const error = apiError(result); flash(error.code === 'stale' ? t('stale') : ('批量标记失败：' + error.message)); if (error.code === 'stale') await loadDocument(); return; }
-        flash('已全部标记为已核对'); await loadDocument();
-      } catch (error) { flash('批量标记失败：' + (error && error.message || error)); }
       finally { endBusy(); }
     }
 
     async function saveDocumentNote() {
       const body = docNoteBody.trim();
-      if (!body) { flash('请填写整篇附注内容'); return; }
+      if (!body) { flash('请填写整篇修改意见内容'); return; }
       if (busy || !state.data) return;
       if (!beginBusy()) return;
       try {
@@ -942,7 +1062,7 @@ function createMarkdownModule(require, cssText = '') {
           author: { id: 'local', name: '我' },
         });
         if (!result.ok) { const error = apiError(result); flash(error.code === 'stale' ? t('stale') : ('保存失败：' + error.message)); if (error.code === 'stale') await loadDocument(); return; }
-        setDocNoteOpen(false); setDocNoteBody(''); flash('已保存整篇附注'); await loadDocument();
+        setDocNoteOpen(false); setDocNoteBody(''); flash('已保存整篇修改意见'); await loadDocument();
       } catch (error) { flash('保存失败：' + (error && error.message || error)); }
       finally { endBusy(); }
     }
@@ -993,20 +1113,14 @@ function createMarkdownModule(require, cssText = '') {
     const data = state.data;
     const documentInfo = data.document;
     const projection = data.projection;
-    const annotations = data.annotations || [];
-    const highlights = data.highlights || [];
     const annotationsUsable = data.annotationsState === 'available' || data.annotationsState === 'empty';
-    const review = currentReviewState() || deriveReviewState(annotations, { inFlightBatches: data.inFlightBatches || [] });
-    const allVisibleComments = annotations.filter(function (a) { return annotationVisibility(a) !== 'hidden'; });
-    const resolvedCount = allVisibleComments.filter(function (a) { return a.businessStatus === 'resolved'; }).length;
-    const visibleComments = showResolved ? allVisibleComments : allVisibleComments.filter(function (a) { return a.businessStatus !== 'resolved'; });
-    const hiddenPending = annotations.filter(function (a) {
-      return annotationVisibility(a) === 'hidden' && a.businessStatus === 'submitted'
-        && a.location && a.location.state === 'pending' && annotationDisposition(a) !== 'dismissed';
-    });
-    const visibleHighlights = highlights.filter(function (h) { return !h.location || h.location.state === 'bound' || h.location.state === 'pending'; });
-    const quoteComments = visibleComments.filter(function (a) {
-      return annotationScope(a) === 'quote' && a.location && a.location.state === 'bound';
+    const view = deriveReviewView(data, { carryover });
+    const review = view.review;
+    const activeView = viewTab === 'history' && view.counts.history > 0 ? 'history' : 'current';
+    const checkedDrafts = selectedDraftIds(view, draftChecks);
+    const checkedHighlights = selectedHighlights(view.currentHighlights, highlightChecks);
+    const quoteComments = view.currentDrafts.concat(view.currentSent).filter(function (a) {
+      return annotationScope(a) === 'quote';
     }).sort(function (a, b) { return ((a.origin && a.origin.start) || 0) - ((b.origin && b.origin.start) || 0); });
     const quoteNumber = {};
     quoteComments.forEach(function (a, index) { quoteNumber[a.id] = index + 1; });
@@ -1016,7 +1130,6 @@ function createMarkdownModule(require, cssText = '') {
     const slicesByBlockId = {};
     for (const slice of slices) slicesByBlockId[slice.blockId] = slice;
     fragmentIndexRef.current = buildFragmentIndex(slices);
-    const docNoteCount = visibleComments.filter(function (a) { return annotationScope(a) === 'document'; }).length;
     const headings = projection.blocks.filter(function (block) { return block.blockType === 'heading'; });
     const imagesByObject = {};
     for (const image of (data.images || [])) imagesByObject[image.objectId] = image;
@@ -1081,7 +1194,7 @@ function createMarkdownModule(require, cssText = '') {
             attrs.title = seg.commentIds.map(function (id) { return quoteNumber[id] ? ('#' + quoteNumber[id]) : '批注'; }).join(' ');
           } else {
             attrs['data-md-highlight'] = 'pure';
-            attrs.title = '高亮标注';
+            attrs.title = '重点';
           }
           node = h('mark', attrs, node);
         }
@@ -1183,14 +1296,6 @@ function createMarkdownModule(require, cssText = '') {
       standaloneIndex += 1;
     }
 
-    function statusText(annotation) {
-      if (annotationVisibility(annotation) === 'hidden') return '已隐藏';
-      const loc = annotation.location && annotation.location.state;
-      if (annotation.businessStatus === 'draft') return loc === 'pending' ? '旧版草稿' : '草稿';
-      if (annotation.businessStatus === 'resolved') return '已处理';
-      if (annotation.businessStatus === 'submitted') return loc === 'pending' ? '待核对' : '已发给 Agent';
-      return String(annotation.businessStatus || '');
-    }
     function focusAnnotation(id) {
       const root = rootRef.current;
       const entry = fragmentIndexRef.current[id];
@@ -1254,112 +1359,16 @@ function createMarkdownModule(require, cssText = '') {
       if (card && card.scrollIntoView) card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
 
-    let docNoteForm = null;
-    if (docNoteOpen) {
-      docNoteForm = h('div', { className: 'md-card', 'data-md-docnote-form': '' },
-        h('div', { className: 'md-card-meta' }, h('span', { className: 'md-badge' }, '整篇附注')),
-        h('textarea', { className: 'md-input', 'data-md-docnote-input': '', value: docNoteBody, placeholder: '写下不关联具体原文的整篇附注…', onChange: function (event) { setDocNoteBody(event.target.value); } }),
-        h('div', { className: 'md-card-actions' },
-          h('button', { type: 'button', 'data-md-action': 'save-docnote', disabled: busy, onClick: saveDocumentNote }, '保存附注'),
-          h('button', { type: 'button', 'data-md-action': 'cancel-docnote', onClick: function () { setDocNoteOpen(false); setDocNoteBody(''); } }, t('cancel'))));
-    }
+    const side = renderSidebar(h, { view, activeView, busy, editingId, editBody, draftChecks, highlightChecks, hoverId, quoteNumber, checkedHighlights, docNoteOpen, docNoteBody,
+      setViewTab, setHoverId, startEdit, saveEdit, setEditingId, setEditBody, requestDelete, requestAgain, resolveOne, reselectItem, copyAsDocumentDraft,
+      doDelete, discardCarryover, focusAnnotation, toggleDraftCheck, toggleHighlightCheck, cancelHighlight, openContextFromExplicitSelection, openHighlightPreview,
+      setDocNoteOpen, setDocNoteBody, saveDocumentNote, t });
 
-    const annotationCards = visibleComments.slice().sort(function (a, b) {
-      const as = annotationScope(a) === 'quote' ? ((a.origin && a.origin.start) || 0) : -1;
-      const bs = annotationScope(b) === 'quote' ? ((b.origin && b.origin.start) || 0) : -1;
-      return as - bs;
-    }).map(function (annotation) {
-      const loc = annotation.location && annotation.location.state || 'bound';
-      const scope = annotationScope(annotation);
-      const isDoc = scope === 'document';
-      const isDraft = annotation.businessStatus === 'draft';
-      const status = statusText(annotation);
-      const badgeText = isDoc ? '整篇附注' : (quoteNumber[annotation.id] ? ('#' + quoteNumber[annotation.id]) : '引文');
-      const editing = editingId === annotation.id;
-      const actions = [];
-      if (!editing) {
-        if (isDraft) {
-          actions.push(h('button', { key: 'edit', type: 'button', 'data-md-action': 'edit-annotation', onClick: function (event) { event.stopPropagation(); startEdit(annotation); } }, '编辑'));
-        }
-        if (annotation.businessStatus === 'submitted' && (loc === 'pending' || loc === 'bound')) {
-          actions.push(h('button', { key: 'resolve', type: 'button', 'data-md-action': 'resolve-annotation', disabled: busy, onClick: function (event) { event.stopPropagation(); resolveOne(annotation); } }, '已处理'));
-        }
-        actions.push(h('button', { key: 'delete', type: 'button', 'data-md-action': 'delete-annotation', disabled: busy, onClick: function (event) { event.stopPropagation(); requestDelete(annotation); } }, isDraft ? '删除' : '移除'));
-      }
-      let bodyNode;
-      if (editing) {
-        bodyNode = h('div', { className: 'md-card-editing' },
-          h('textarea', { className: 'md-input', 'data-md-edit-input': '', value: editBody, onChange: function (event) { setEditBody(event.target.value); } }),
-          h('div', { className: 'md-card-actions' },
-            h('button', { type: 'button', 'data-md-action': 'save-edit', disabled: busy, onClick: function (event) { event.stopPropagation(); saveEdit(annotation); } }, '保存修改'),
-            h('button', { type: 'button', 'data-md-action': 'cancel-edit', onClick: function (event) { event.stopPropagation(); setEditingId(null); setEditBody(''); } }, t('cancel'))));
-      } else {
-        bodyNode = h('div', { className: 'md-card-body' }, annotation.body || '');
-      }
-      return h('div', {
-        key: annotation.id, className: 'md-card', 'data-md-annotation-card': '', 'data-annotation-id': annotation.id, 'data-md-card-id': annotation.id,
-        'data-annotation-scope': scope, 'data-location-state': loc, 'data-business-status': annotation.businessStatus || 'draft',
-        'data-status-label': status, 'data-highlighted': hoverId === annotation.id ? '1' : '0',
-        onMouseEnter: function () { setHoverId(annotation.id); },
-        onMouseLeave: function () { setHoverId(function (prev) { return prev === annotation.id ? null : prev; }); },
-        onClick: function () { focusAnnotation(annotation.id); },
-      },
-        h('div', { className: 'md-card-meta' },
-          h('span', { className: 'md-badge' }, badgeText),
-          h('span', { className: 'md-badge' }, status)),
-        isDoc ? h('div', { className: 'md-card-exact' }, '整篇附注（不关联原文）') : h('div', { className: 'md-card-exact' }, annotation.origin ? annotation.origin.exact : ''),
-        bodyNode,
-        editing ? null : h('div', { className: 'md-card-actions' }, actions));
-    });
-
-    const highlightCards = visibleHighlights.map(function (highlight) {
-      const st = highlight.location && highlight.location.state === 'pending' ? '待核对' : '标注';
-      return h('div', {
-        key: highlight.id, className: 'md-card', 'data-highlight-card': '', 'data-highlight-id': highlight.id, 'data-md-card-id': highlight.id,
-        'data-kind': 'highlight', 'data-location-state': highlight.location && highlight.location.state || 'bound',
-        'data-highlighted': hoverId === highlight.id ? '1' : '0',
-        onMouseEnter: function () { setHoverId(highlight.id); },
-        onMouseLeave: function () { setHoverId(function (prev) { return prev === highlight.id ? null : prev; }); },
-        onClick: function () { setHoverId(highlight.id); focusAnnotation(highlight.id); },
-      },
-        h('div', { className: 'md-card-meta' }, h('span', { className: 'md-badge' }, '高亮'), h('span', { className: 'md-badge' }, st)),
-        h('div', { className: 'md-card-exact' }, highlight.origin ? highlight.origin.exact : ''),
-        h('div', { className: 'md-card-actions' },
-          h('button', { type: 'button', 'data-md-action': 'promote-highlight', disabled: busy || !annotationsUsable, onClick: function (event) { event.stopPropagation(); promoteHighlight(highlight); } }, '转为批注'),
-          h('button', { type: 'button', 'data-md-action': 'cancel-highlight', disabled: busy, onClick: function (event) { event.stopPropagation(); cancelHighlight(highlight); } }, '取消标注')));
-    });
-
-    const side = h('aside', { className: 'md-side', 'data-md-side': '' },
-      h('div', { className: 'md-side-title', style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
-        h('span', null, t('review') + '（' + visibleComments.length + '）'),
-        h('button', { type: 'button', className: 'md-btn', 'data-md-action': 'add-from-selection', onMouseDown: function (event) { event.preventDefault(); }, onClick: openContextFromExplicitSelection }, '添加批注（当前选区）'),
-        h('button', { type: 'button', className: 'md-btn', 'data-md-action': 'add-document-note', onClick: function () { setDocNoteOpen(!docNoteOpen); setDocNoteBody(''); } }, '+ 整篇附注'),
-        h('button', { type: 'button', className: 'md-btn', 'data-md-action': 'toggle-resolved', 'aria-pressed': showResolved ? 'true' : 'false', disabled: resolvedCount === 0 || busy, onClick: function () { setShowResolved(!showResolved); } }, showResolved ? '隐藏已处理' : ('显示已处理（' + resolvedCount + '）'))),
-      h('div', { className: 'md-highlight-note', style: { marginBottom: '8px' } }, '选中正文后右键（或 ⌘/Ctrl+Shift+M / 侧栏「添加批注（当前选区）」）：添加批注 / 高亮标注 / 复制。选中不再自动弹框。'),
-      docNoteForm,
-      visibleComments.length === 0 ? h('div', { className: 'md-badge' }, resolvedCount > 0 ? ('已处理批注已隐藏（' + resolvedCount + ' 条）。可点「显示已处理」查看。') : '还没有批注。选中正文后右键添加批注或高亮。') : annotationCards,
-      hiddenPending.length > 0 ? h('div', { className: 'md-side-group' }, '已隐藏待核对（' + hiddenPending.length + '）') : null,
-      hiddenPending.length > 0 ? hiddenPending.map(function (a) {
-        return h('div', { key: a.id, className: 'md-card', 'data-hidden-pending-card': '', 'data-annotation-id': a.id },
-          h('div', { className: 'md-card-meta' }, h('span', { className: 'md-card-body' }, '该批注已隐藏，仍阻断定稿；可在「全部标为已核对」中核销。')));
-      }) : null,
-      visibleHighlights.length > 0 ? h('div', { className: 'md-side-group' }, '高亮标注（' + visibleHighlights.length + '，永不发给 Agent）') : null,
-      highlightCards);
-
-    const autos = autoUpdatedRef.current === documentInfo.revisionSha256;
     const notices = [];
-    const bannerActions = [];
     if (!documentInfo.writeAllowed) notices.push(t('outside'));
     if (!annotationsUsable) notices.push(t('unavailable'));
-    if (data.annotationsError) notices.push(data.annotationsError);
-    if (data.batchesAudit && data.batchesAudit.tornTail) notices.push('存在损坏的批次事件尾行，请先恢复对账');
-    if (review.counts.staleDrafts) notices.push(review.counts.staleDrafts + ' 条旧版草稿未发送（不会自动重绑到新版）');
-    if (review.counts.inFlightBatches) notices.push(review.counts.inFlightBatches + ' 个批次在途，等待回执');
-    if (review.counts.pendingBlocking) {
-      notices.push((autos ? '文档已自动更新至新版（无需手动刷新）· ' : '') + review.counts.pendingBlocking + ' 条旧版批注待核对');
-      bannerActions.push(h('button', { type: 'button', className: 'md-btn', 'data-md-action': 'resolve-all', disabled: busy, onClick: resolveAllPending }, '全部标为已核对'));
-    }
-    if (review.counts.pendingBlocking === 0 && data.approval) notices.push('当前版已定稿（' + String(data.approval.approvedAt || '').slice(0, 19).replace('T', ' ') + '）');
+    for (const item of view.priority) notices.push(item.text);
+    if (data.approval) notices.push('当前版已定稿（' + String(data.approval.approvedAt || '').slice(0, 19).replace('T', ' ') + '）');
 
     const approveButton = h('button', {
       type: 'button', className: 'md-btn', 'data-md-action': 'approve',
@@ -1389,7 +1398,7 @@ function createMarkdownModule(require, cssText = '') {
       h('span', { 'data-md-projection-version': projection.projectionVersion }, projection.projectionVersion),
       h('span', { 'data-md-state': data.annotationsState, 'data-md-generation': String(data.generation ?? '') }, data.annotationsState + ' · gen ' + String(data.generation ?? '')),
       h('span', { 'data-md-review-epoch': String(data.reviewEpoch ?? '') }, 'reviewEpoch ' + String(data.reviewEpoch ?? '')),
-      h('span', null, '批注 ' + review.counts.visibleComments + ' · 高亮 ' + visibleHighlights.length),
+      h('span', null, '当前 ' + view.counts.current + ' · 历史 ' + view.counts.history),
       h('span', { className: 'md-info-approve' }, approveButton));
 
     const toc = tocOpen ? h('nav', { className: 'md-toc', 'data-md-toc': '' },
@@ -1405,70 +1414,14 @@ function createMarkdownModule(require, cssText = '') {
         }, block.text);
       })) : null;
 
-    let bubble = null;
-    if (selection) {
-      const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1200;
-      const viewportHeight = typeof window !== 'undefined' ? window.innerHeight : 900;
-      const left = Math.max(8, Math.min(selection.rect.left, viewportWidth - 340));
-      const top = Math.max(8, Math.min(selection.rect.bottom + 8, viewportHeight - 190));
-      bubble = h('div', { className: 'md-bubble', 'data-md-selection-bubble': '', 'data-md-selection-mode': selection.highlightId ? 'promote-highlight' : 'annotation', style: { left: left + 'px', top: top + 'px' } },
-        h('div', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary,#59636e)', marginBottom: '4px' } }, (selection.highlightId ? '转为批注：' : '引用：') + selection.exact.slice(0, 80)),
-        h('textarea', {
-          className: 'md-input', 'data-md-selection-note': '', value: selectionNote, placeholder: selection.highlightId ? '填写批注意见…' : '写入批注…',
-          onChange: function (event) { setSelectionNote(event.target.value); },
-        }),
-        h('div', { className: 'md-bubble-row' },
-          h('button', { type: 'button', className: 'md-btn', 'data-md-action': 'cancel-selection', onClick: function () { setSelection(null); setSelectionNote(''); clearBrowserSelection(); } }, t('cancel')),
-          h('button', { type: 'button', className: 'md-btn md-primary', 'data-md-action': 'save-selection', disabled: busy, onClick: saveSelectionAnnotation }, selection.highlightId ? '转为批注' : t('save'))));
-    }
+    const bubble = selection ? renderSelectionBubble(h, { selection, selectionNote, setSelectionNote, setSelection, clearBrowserSelection, saveSelectionAnnotation, busy, t }) : null;
 
-    let contextNode = null;
-    if (contextMenu) {
-      const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
-      const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
-      const canAnchor = !!(contextMenu.writable && contextMenu.canAnchor);
-      contextNode = h('div', { className: 'md-ctx-menu', 'data-md-context-menu': '', role: 'menu', style: { left: Math.max(8, Math.min(contextMenu.x, vw - 214)) + 'px', top: Math.max(8, Math.min(contextMenu.y, vh - 150)) + 'px' } },
-        h('button', { type: 'button', role: 'menuitem', 'data-md-action': 'ctx-annotate', disabled: !canAnchor || busy, title: contextMenu.anchorError ? ('当前选区无法建立锚点：' + contextMenu.anchorError) : '', onClick: annotateFromContext }, '添加批注　⌘/Ctrl+Shift+M'),
-        h('button', { type: 'button', role: 'menuitem', 'data-md-action': 'ctx-highlight', disabled: !canAnchor || busy, onClick: highlightFromContext }, '高亮标注'),
-        h('hr', null),
-        h('button', { type: 'button', role: 'menuitem', 'data-md-action': 'ctx-copy', onClick: copyFromContext }, '复制'));
-    }
+    const contextNode = contextMenu ? renderContextMenu(h, contextMenu, busy, { join: joinFromContext, highlight: highlightFromContext, annotate: annotateFromContext, copy: copyFromContext },
+      typeof window !== 'undefined' ? window.innerWidth : 1200, typeof window !== 'undefined' ? window.innerHeight : 900) : null;
 
-    let confirmNode = null;
-    if (confirmState) {
-      const actions = [];
-      if (confirmState.kind === 'send') {
-        actions.push(h('button', { key: 'cancel', type: 'button', className: 'md-btn', 'data-md-action': 'cancel-confirm', onClick: function () { setConfirmState(null); } }, t('cancel')));
-        actions.push(h('button', { key: 'ok', type: 'button', className: 'md-btn md-primary', 'data-md-action': 'confirm-send', onClick: function () { void doSubmitDrafts(confirmState); } }, '确认发给 Agent'));
-      } else if (confirmState.kind === 'approve-open') {
-        actions.push(h('button', { key: 'cancel', type: 'button', className: 'md-btn', 'data-md-action': 'cancel-confirm', onClick: function () { setConfirmState(null); } }, t('cancel')));
-        actions.push(h('button', { key: 'ok', type: 'button', className: 'md-btn md-primary', 'data-md-action': 'confirm-approve', onClick: function () { void doApprove(true); } }, '仅签收当前文本'));
-      } else if (confirmState.kind === 'delete') {
-        actions.push(h('button', { key: 'cancel', type: 'button', className: 'md-btn', 'data-md-action': 'cancel-confirm', onClick: function () { setConfirmState(null); } }, t('cancel')));
-        if (confirmState.annotation && (confirmState.annotation.businessStatus === 'submitted' || confirmState.annotation.businessStatus === 'pending')) {
-          actions.push(h('button', { key: 'hide', type: 'button', className: 'md-btn', 'data-md-action': 'confirm-delete-hide', onClick: function () { void doDelete(confirmState.annotation, null); } }, '仅隐藏（仍阻断）'));
-          actions.push(h('button', { key: 'dismiss', type: 'button', className: 'md-btn md-primary', 'data-md-action': 'confirm-delete-dismiss', onClick: function () { void doDelete(confirmState.annotation, 'dismissed'); } }, '放弃并移除'));
-        }
-      }
-      confirmNode = h('div', { className: 'md-confirm', 'data-md-confirm': confirmState.kind, role: 'dialog', 'aria-modal': 'true' },
-        h('h4', null, confirmState.title || '确认'), h('p', null, confirmState.message || ''),
-        h('div', { className: 'md-confirm-actions' }, actions));
-    }
+    const confirmNode = confirmState ? renderConfirm(h, { confirmState, view, busy, checkedDrafts, draftChecks, generalNote, setGeneralNote, toggleDraftCheck, doSubmitDrafts, doApprove, doAgain, joinHighlightsConfirm, copyInsertFallback, setConfirmState, doDelete, t }) : null;
 
-    const bottomText = (review.counts.sendableDrafts || generalNote.trim())
-      ? ('待发送：' + review.counts.sendableQuoteComments + ' 条原文批注 · ' + review.counts.sendableDocumentNotes + ' 条整篇附注' + (generalNote.trim() ? ' · 1 条审阅说明' : ''))
-      : '暂无待发送项';
-    const bottom = h('div', { className: 'md-bottom', 'data-md-bottom': '' },
-      h('span', { className: 'md-count', 'data-md-pending-count': String(review.counts.sendableDrafts) }, bottomText),
-      h('textarea', {
-        className: 'md-input', 'data-md-general-note': '', value: generalNote, placeholder: t('notePlaceholder'),
-        onChange: function (event) { setGeneralNote(event.target.value); }, maxLength: 4000,
-      }),
-      h('button', {
-        type: 'button', className: 'md-btn md-primary', 'data-md-action': 'submit',
-        disabled: busy || !documentInfo.writeAllowed || !annotationsUsable || (review.counts.sendableDrafts === 0 && !generalNote.trim()),
-        onClick: requestSubmitDrafts,
-      }, busy ? t('sending') : t('submit')));
+    const bottom = renderBottomBar(h, { checkedCount: checkedDrafts.length, sendableCount: view.sendableDraftIds.length, busy, writable: documentInfo.writeAllowed, usable: annotationsUsable, requestSubmitDrafts, t });
 
     return h('div', {
       'data-artifact-md-root': '', 'data-artifact-md-ready': '1', ref: rootRef,
@@ -1481,11 +1434,13 @@ function createMarkdownModule(require, cssText = '') {
       'data-md-approval': data.approval ? 'current' : 'none',
       'data-md-toc-open': tocOpen ? '1' : '0',
       'data-md-side-open': sideOpen ? '1' : '0',
+      'data-md-view-tab': activeView,
+      'data-md-history-count': String(view.counts.history),
       onPointerDownCapture: function () { activeReaderId = instanceId; },
     },
       topbar,
       infoPop,
-      notices.length > 0 ? h('div', { className: 'md-banner', 'data-md-banner': '' }, h('span', null, notices.join(' · ')), bannerActions.length ? h('span', { className: 'md-banner-actions' }, bannerActions) : null) : null,
+      notices.length > 0 ? h('div', { className: 'md-banner', 'data-md-banner': '', 'data-md-priority': view.priority.length ? '1' : '0' }, h('span', null, notices.join(' · '))) : null,
       h('div', { className: 'md-layout' },
         toc,
         h('main', { className: 'md-main' },

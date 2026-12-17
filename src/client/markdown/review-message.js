@@ -44,7 +44,7 @@ export function buildReviewMessage(packet) {
   const lines = [];
   lines.push('**Artifact Workbench · Markdown 批注待处理**', '');
   const parts = [`${annotations.length} 条批注`];
-  if (documentNotes.length > 0) parts.push(`其中 ${documentNotes.length} 条整篇附注`);
+  if (documentNotes.length > 0) parts.push(`其中 ${documentNotes.length} 条整篇修改意见`);
   if (note.trim()) parts.push('1 条本轮审阅说明');
   lines.push(`本轮共 ${parts.join('、')}。`, '');
   lines.push('## 处理要求（固定指令）', '', fixed || '（未提供固定指令）', '');
@@ -91,11 +91,11 @@ export function buildReviewMessage(packet) {
     lines.push('');
   }
   if (documentNotes.length > 0) {
-    lines.push(`### 批注—整篇附注（${documentNotes.length} 条，无 T 范围）`, '');
+    lines.push(`### 批注—整篇修改意见（${documentNotes.length} 条，无 T 范围）`, '');
     for (let i = 0; i < documentNotes.length; i += 1) {
       const a = documentNotes[i] || {};
       const anchor = a.anchor || {};
-      lines.push(`#### 整篇附注 ${i + 1} / ${documentNotes.length} · ${untrustedQuote(a.id)}`, '');
+      lines.push(`#### 整篇修改意见 ${i + 1} / ${documentNotes.length} · ${untrustedQuote(a.id)}`, '');
       lines.push(`- version：${untrustedQuote(a.version)} · locationState：${untrustedQuote(a.locationState)} · businessStatus：${untrustedQuote(a.businessStatus)}`);
       lines.push(`- 用户意见：${untrustedQuote(a.body)}`);
       lines.push(`- 文档依据：schema=${untrustedQuote(anchor.schema)} · docId=${untrustedQuote(anchor.docId)} · revisionSha256=${untrustedQuote(anchor.revisionSha256)}`);
