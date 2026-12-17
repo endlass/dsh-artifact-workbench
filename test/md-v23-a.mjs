@@ -684,6 +684,58 @@ try {
     ok('A10 源码级事件归属断言：无 mouseup 自动弹；右键仅落点命中 getClientRects + 同实例 + 非链接/角标/按钮；Esc 层级 confirm→menu→selection→edit→fullscreen、activeInstance+IME 守卫、复制取 T 切片；真实鼠标/键盘由 B07 复验');
   }
 
+  // ------------------------------------------------------------------ A10d CSS/style guard (B07 Antigravity root cause)
+  {
+    const source = await readFile(new URL('../src/client/markdown/index.js', import.meta.url), 'utf8');
+    const prefix = 'const CSS = `';
+    const cssStart = source.indexOf(prefix);
+    const cssEnd = source.indexOf('\n`;', cssStart);
+    assert.ok(cssStart > 0 && cssEnd > cssStart, 'CSS template literal must exist');
+    const css = source.slice(cssStart + prefix.length, cssEnd);
+    let depth = 0; let minDepth = 0;
+    for (const ch of css) {
+      if (ch === '{') depth += 1;
+      else if (ch === '}') { depth -= 1; if (depth < minDepth) minDepth = depth; }
+    }
+    assert.equal(depth, 0, 'CSS braces must balance');
+    assert.equal(minDepth, 0, 'CSS must not contain an extra closing brace');
+    const containerAt = css.indexOf('@container mdroot');
+    assert.ok(containerAt >= 0, '@container mdroot must exist');
+    let cd = 0; let containerEnd = -1;
+    for (let i = containerAt; i < css.length; i += 1) {
+      if (css[i] === '{') cd += 1;
+      else if (css[i] === '}') { cd -= 1; if (cd === 0) { containerEnd = i + 1; break; } }
+    }
+    assert.ok(containerEnd > containerAt, '@container mdroot block must close');
+    const inContainer = css.slice(containerAt, containerEnd);
+    const outside = css.slice(0, containerAt) + css.slice(containerEnd);
+    for (const selector of ['[data-artifact-md-root] .md-ctx-menu', '[data-artifact-md-root] .md-confirm', '[data-artifact-md-root] .md-card-actions', '[data-artifact-md-root] mark[data-md-fragment][data-md-hover="1"]', '[data-artifact-md-root] .md-card-editing']) {
+      assert.equal(inContainer.includes(selector), false, `${selector} must NOT be swallowed by @container`);
+      assert.equal(outside.includes(selector), true, `${selector} must live at top level`);
+    }
+    // D-01 / D-03: DSH tokens & unified textarea; narrow drawers; D-02 ±6px + badge adjacency; D-04 approve secondary; D-05 low-alpha highlight
+    assert.ok(css.includes('--dsw-font-markdown') || css.includes('--dsw-font-family'));
+    assert.ok(css.includes('--dsw-radius-md') && css.includes('--dsw-alias-border-l3'));
+    assert.equal((source.match(/className: 'md-input'/g) || []).length, 4, 'bottom/bubble/edit/doc-note textareas share md-input');
+    assert.ok(css.includes('.md-input{') && css.includes('height:64px') && css.includes('min-height:64px'));
+    assert.ok(source.includes("'data-md-action': 'toggle-side'"));
+    assert.ok(source.includes("'data-md-toc-open'") && source.includes("'data-md-side-open'"));
+    assert.ok(css.includes('[data-artifact-md-root][data-md-toc-open="1"] .md-toc') && css.includes('[data-artifact-md-root][data-md-side-open="1"] .md-side'));
+    assert.ok(source.includes('r.left - 6') && source.includes('r.right + 6') && source.includes('r.top - 6') && source.includes('r.bottom + 6'));
+    assert.ok(source.includes('function badgeNearSelection(badge, range)') && source.includes('badgeElFromTarget'));
+    const approveStart = source.indexOf('const approveButton = h(');
+    const topbarStart = source.indexOf('const topbar = h(');
+    const infoStart = source.indexOf('const infoPop = h(');
+    const tocStart = source.indexOf('const toc = tocOpen ? h(');
+    assert.ok(approveStart > 0 && topbarStart > approveStart && infoStart > topbarStart && tocStart > infoStart);
+    assert.equal(source.slice(topbarStart, infoStart).includes('approveButton'), false, 'approve must be out of topbar main area');
+    assert.equal(source.slice(infoStart, tocStart).includes('approveButton'), true, 'approveButton must be rendered inside the ⓘ secondary panel');
+    assert.ok(css.includes('rgba(217,119,6,.07)'), 'default comment mark uses very light warm wash');
+    assert.ok(css.includes('mark[data-md-highlight="pure"]') && css.includes('rgba(96,165,250,.14)'));
+    assert.ok(css.includes('.md-card[data-highlighted="1"]') && css.includes('border-color:var(--dsw-alias-state-business-primary'));
+    ok('A10d CSS 守卫：大括号平衡；右键菜单/确认框/卡片动作/编辑框/hover 规则全部在 @container 之外；DSH token、统一 md-input、窄屏抽屉切换、±6px 命中、角标邻接、定稿收进 ⓘ、默认≤8% 暖底纹/淡蓝高亮均有断言');
+  }
+
   // ------------------------------------------------------------------ A11
   {
     const benchText = '甲'.repeat(8000) + '\n';

@@ -96,6 +96,8 @@ export function sliceBlocks(blocks, marks, options = {}) {
         commentIds, highlightIds,
         tailBadges: tailVisible.map((id) => ({ id, number: commentNumbers[id] ?? null })),
         tailOverflow,
+        tailAllIds: tailIds,
+        tailOverflowIds: tailIds.length > 3 ? tailIds.slice(3) : [],
         style: {
           code: !!run.code, href: run.href || null,
           strong: !!run.strong, em: !!run.em, del: !!run.del,
