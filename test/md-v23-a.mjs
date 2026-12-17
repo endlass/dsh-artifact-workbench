@@ -733,6 +733,11 @@ try {
     assert.ok(css.includes('rgba(217,119,6,.07)'), 'default comment mark uses very light warm wash');
     assert.ok(css.includes('mark[data-md-highlight="pure"]') && css.includes('rgba(96,165,250,.14)'));
     assert.ok(css.includes('.md-card[data-highlighted="1"]') && css.includes('border-color:var(--dsw-alias-state-business-primary'));
+    // D-07 (new doc note): hide/show resolved annotations toggle (default hidden; marks/numbers follow)
+    assert.ok(source.includes("'data-md-action': 'toggle-resolved'"));
+    assert.ok(source.includes('showResolved ? allVisibleComments : allVisibleComments.filter'));
+    assert.ok(source.includes("if (!showResolved && annotation.businessStatus === 'resolved') continue;"));
+    assert.ok(source.includes("showResolved ? '隐藏已处理' : ('显示已处理（' + resolvedCount + '）')"));
     ok('A10d CSS 守卫：大括号平衡；右键菜单/确认框/卡片动作/编辑框/hover 规则全部在 @container 之外；DSH token、统一 md-input、窄屏抽屉切换、±6px 命中、角标邻接、定稿收进 ⓘ、默认≤8% 暖底纹/淡蓝高亮均有断言');
   }
 

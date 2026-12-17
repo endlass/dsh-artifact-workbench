@@ -376,6 +376,8 @@ function createMarkdownModule(require) {
     const docNoteBody = docNoteBodyHook[0]; const setDocNoteBody = docNoteBodyHook[1];
     const sideOpenHook = React.useState(false);
     const sideOpen = sideOpenHook[0]; const setSideOpen = sideOpenHook[1];
+    const showResolvedHook = React.useState(false);
+    const showResolved = showResolvedHook[0]; const setShowResolved = showResolvedHook[1];
 
     function flash(message) {
       setToast(message || '');
@@ -532,6 +534,7 @@ function createMarkdownModule(require) {
         if (location !== 'bound') continue;
         if (annotationScope(annotation) !== 'quote') continue;
         if (annotationVisibility(annotation) === 'hidden') continue;
+        if (!showResolved && annotation.businessStatus === 'resolved') continue;
         for (const segment of annotation.origin.segments) {
           (map[segment.blockId] || (map[segment.blockId] = [])).push({
             start: segment.start, end: segment.end, id: annotation.id, location, kind: 'comment',
@@ -549,7 +552,7 @@ function createMarkdownModule(require) {
         }
       }
       return map;
-    }, [state]);
+    }, [state, showResolved]);
 
     function isDecorNode(node) {
       const el = node && node.nodeType === 1 ? node : node && node.parentElement;
@@ -1122,7 +1125,9 @@ function createMarkdownModule(require) {
     const highlights = data.highlights || [];
     const annotationsUsable = data.annotationsState === 'available' || data.annotationsState === 'empty';
     const review = currentReviewState() || deriveReviewState(annotations, { inFlightBatches: data.inFlightBatches || [] });
-    const visibleComments = annotations.filter(function (a) { return annotationVisibility(a) !== 'hidden'; });
+    const allVisibleComments = annotations.filter(function (a) { return annotationVisibility(a) !== 'hidden'; });
+    const resolvedCount = allVisibleComments.filter(function (a) { return a.businessStatus === 'resolved'; }).length;
+    const visibleComments = showResolved ? allVisibleComments : allVisibleComments.filter(function (a) { return a.businessStatus !== 'resolved'; });
     const hiddenPending = annotations.filter(function (a) {
       return annotationVisibility(a) === 'hidden' && a.businessStatus === 'submitted'
         && a.location && a.location.state === 'pending' && annotationDisposition(a) !== 'dismissed';
@@ -1456,10 +1461,11 @@ function createMarkdownModule(require) {
       h('div', { className: 'md-side-title', style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
         h('span', null, t('review') + '（' + visibleComments.length + '）'),
         h('button', { type: 'button', className: 'md-btn', 'data-md-action': 'add-from-selection', onMouseDown: function (event) { event.preventDefault(); }, onClick: openContextFromExplicitSelection }, '添加批注（当前选区）'),
-        h('button', { type: 'button', className: 'md-btn', 'data-md-action': 'add-document-note', onClick: function () { setDocNoteOpen(!docNoteOpen); setDocNoteBody(''); } }, '+ 整篇附注')),
+        h('button', { type: 'button', className: 'md-btn', 'data-md-action': 'add-document-note', onClick: function () { setDocNoteOpen(!docNoteOpen); setDocNoteBody(''); } }, '+ 整篇附注'),
+        h('button', { type: 'button', className: 'md-btn', 'data-md-action': 'toggle-resolved', 'aria-pressed': showResolved ? 'true' : 'false', disabled: resolvedCount === 0 || busy, onClick: function () { setShowResolved(!showResolved); } }, showResolved ? '隐藏已处理' : ('显示已处理（' + resolvedCount + '）'))),
       h('div', { className: 'md-highlight-note', style: { marginBottom: '8px' } }, '选中正文后右键（或 ⌘/Ctrl+Shift+M / 侧栏「添加批注（当前选区）」）：添加批注 / 高亮标注 / 复制。选中不再自动弹框。'),
       docNoteForm,
-      visibleComments.length === 0 ? h('div', { className: 'md-badge' }, '还没有批注。选中正文后右键添加批注或高亮。') : annotationCards,
+      visibleComments.length === 0 ? h('div', { className: 'md-badge' }, resolvedCount > 0 ? ('已处理批注已隐藏（' + resolvedCount + ' 条）。可点「显示已处理」查看。') : '还没有批注。选中正文后右键添加批注或高亮。') : annotationCards,
       hiddenPending.length > 0 ? h('div', { className: 'md-side-group' }, '已隐藏待核对（' + hiddenPending.length + '）') : null,
       hiddenPending.length > 0 ? hiddenPending.map(function (a) {
         return h('div', { key: a.id, className: 'md-card', 'data-hidden-pending-card': '', 'data-annotation-id': a.id },
