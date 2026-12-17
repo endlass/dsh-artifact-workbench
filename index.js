@@ -17,9 +17,9 @@
 
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { access, copyFile, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { annotationFile } from './lib/annotations.mjs';
 import { adapterForPath, listArtifactAdapters } from './lib/artifacts/index.mjs';
@@ -40,6 +40,12 @@ import {
   undo,
 } from './lib/history.mjs';
 import { disposeRenderer, readSlidePng } from './lib/render.mjs';
+import {
+  createMarkdownBatch, createMarkdownSnapshot, getMarkdownAnnotations, getMarkdownApproval,
+  loadMarkdownDocument, MD_SCHEMA, mdError, mutateMarkdownAnnotations, readMarkdownBatch,
+  readMarkdownBatchFile, readMarkdownHistoryObject, recordMarkdownReceipt, withMarkdownLock,
+} from './lib/markdown/store.mjs';
+import { registerMarkdownImages, readMarkdownImage, IMAGE_LIMITS } from './lib/markdown/images.mjs';
 import {
   STORAGE,
   configuredPath,
@@ -164,6 +170,38 @@ function failure(status, code, message, extra) {
 
 function userError(message, status, code, extra) {
   return Object.assign(new Error(message), { status, code, ...(extra || {}) });
+}
+
+
+function isMarkdownPath(value) {
+  return typeof value === 'string' && /\.(md|markdown)$/i.test(value.trim());
+}
+
+async function resolveMarkdownRequest(ctx, payload, options = {}) {
+  const { session, cwd, absolutePath } = resolveDeckPath(ctx, payload.sessionId, payload.path);
+  if (!isMarkdownPath(absolutePath)) throw userError('only .md/.markdown documents use md/* routes', 415, 'not-markdown');
+  const writeAllowed = await isInsideReal(cwd, absolutePath);
+  if (options.requireWrite && !writeAllowed) throw userError('this Markdown document is outside the session workspace (read-only)', 403, 'outside-workspace');
+  let workspaceRealPath = null;
+  try { workspaceRealPath = await realpath(cwd); } catch { workspaceRealPath = resolve(cwd); }
+  let workspaceRelPath = null;
+  if (writeAllowed) {
+    try {
+      const realDoc = await realpath(absolutePath);
+      workspaceRelPath = relative(workspaceRealPath, realDoc).split(sep).join('/');
+    } catch { /* loadMarkdownDocument reports not-found */ }
+  }
+  const loaded = await loadMarkdownDocument(absolutePath, { writeAllowed, workspaceRelPath });
+  if (!loaded.ok) {
+    const error = mdError(loaded.status || 422, loaded.code || 'projection-error', loaded.message || 'projection failed');
+    if (loaded.revisionSha256) error.currentRevisionSha256 = loaded.revisionSha256;
+    if (loaded.fallbackText !== undefined) error.fallbackText = loaded.fallbackText;
+    if (loaded.byteLength !== undefined) error.byteLength = loaded.byteLength;
+    throw error;
+  }
+  const document = loaded.document;
+  document.sessionId = session.id;
+  return { session, cwd, absolutePath, writeAllowed, workspaceRealPath, workspaceRelPath, document };
 }
 
 function resolveDeckPath(ctx, sessionId, rawPath) {
@@ -524,6 +562,26 @@ export function apply(ctx) {
         requestBody,
         fetch: async (request) => {
           try {
+            // Format boundary: Markdown never enters the legacy /deck, /annotations,
+            // /edit, /undo, /redo, /source, /open-native, /artifact-url or /history
+            // handlers.  They must fail 403 route-not-allowed-for-format, never 415
+            // accidentally falling through to a PPTX/PDF adapter.
+            if (!path.startsWith('md/')) {
+              const targetUrl = new URL(request.url);
+              if (isMarkdownPath(targetUrl.searchParams.get('path'))) {
+                throw userError('Markdown documents use the dedicated md/* read-only routes (editable:false)', 403, 'route-not-allowed-for-format');
+              }
+              if (request.method !== 'GET' && request.method !== 'HEAD') {
+                let bodyPath = null;
+                try {
+                  const cloned = await request.clone().json();
+                  if (cloned && typeof cloned === 'object') bodyPath = cloned.path;
+                } catch { /* non-JSON or body already consumed: handlers validate their own input */ }
+                if (isMarkdownPath(bodyPath)) {
+                  throw userError('Markdown documents use the dedicated md/* read-only routes (editable:false)', 403, 'route-not-allowed-for-format');
+                }
+              }
+            }
             return await handler(request);
           } catch (error) {
             const status = Number.isInteger(error && error.status) ? error.status : 500;
@@ -533,6 +591,9 @@ export function apply(ctx) {
               extra.opIndex = error.opIndex;
             }
             if (error && error.conflictCopy) extra.conflictCopy = error.conflictCopy;
+            for (const key of ['currentRevisionSha256', 'currentGeneration', 'detail', 'fallbackText', 'byteLength', 'revisionSha256']) {
+              if (error && error[key] !== undefined) extra[key] = error[key];
+            }
             await log(`route ${path} failed (${status}): ${errorText(error)}`);
             return failure(
               status,
@@ -1005,6 +1066,136 @@ export function apply(ctx) {
       })),
     });
   });
+
+
+  // ---- Markdown routes (Gate 1a-3): dedicated namespace, no legacy fall-through ----
+  const mdJsonBody = async (request) => {
+    try { return await request.json(); }
+    catch { throw userError('body must be JSON', 400, 'bad-json'); }
+  };
+
+  route('md/document', ['GET'], 'buffered', async (request) => {
+    const url = new URL(request.url);
+    const info = await resolveMarkdownRequest(ctx, {
+      sessionId: url.searchParams.get('sessionId'), path: url.searchParams.get('path'),
+    });
+    const doc = info.document;
+    const ann = info.writeAllowed
+      ? await getMarkdownAnnotations(doc)
+      : { ok: true, annotationsState: 'outside-workspace', generation: null, annotations: [] };
+    const approval = info.writeAllowed ? await getMarkdownApproval(doc) : null;
+    const images = await registerMarkdownImages(doc, {
+      sessionId: doc.sessionId, workspaceRealPath: info.workspaceRealPath,
+    });
+    return json(200, {
+      ok: true,
+      document: {
+        docId: doc.docId, sessionId: doc.sessionId, workspaceRelPath: doc.workspaceRelPath,
+        displayPath: doc.workspaceRelPath || info.absolutePath, byteLength: doc.byteLength,
+        revisionSha256: doc.revisionSha256, projectionVersion: doc.projectionVersion,
+        projectionSha256: doc.projectionSha256, editable: false,
+        annotatable: info.writeAllowed, writeAllowed: info.writeAllowed,
+      },
+      projection: doc.projection,
+      annotationsState: ann.annotationsState,
+      generation: ann.generation,
+      annotations: ann.annotations,
+      ...(ann.code ? { annotationsCode: ann.code, annotationsMessage: ann.message } : {}),
+      approval,
+      images,
+    });
+  });
+
+  route('md/annotations', ['GET', 'POST'], 'buffered', async (request) => {
+    if (request.method === 'GET') {
+      const url = new URL(request.url);
+      const info = await resolveMarkdownRequest(ctx, {
+        sessionId: url.searchParams.get('sessionId'), path: url.searchParams.get('path'),
+      });
+      if (!info.writeAllowed) throw userError('markdown annotations are read-only outside the session workspace', 403, 'outside-workspace');
+      const ann = await getMarkdownAnnotations(info.document);
+      return json(200, {
+        ...ann, docId: info.document.docId, revisionSha256: info.document.revisionSha256,
+        projectionSha256: info.document.projectionSha256,
+        approval: await getMarkdownApproval(info.document),
+      });
+    }
+    const payload = await mdJsonBody(request);
+    const info = await resolveMarkdownRequest(ctx, payload);
+    if (!info.writeAllowed) throw userError('markdown annotations are read-only outside the session workspace', 403, 'outside-workspace');
+    return json(200, await mutateMarkdownAnnotations(info.document, payload));
+  });
+
+  route('md/snapshots', ['POST'], 'buffered', async (request) => {
+    const payload = await mdJsonBody(request);
+    const info = await resolveMarkdownRequest(ctx, payload, { requireWrite: true });
+    return json(200, await createMarkdownSnapshot(info.document, payload));
+  });
+
+  route('md/history', ['GET'], 'buffered', async (request) => {
+    const url = new URL(request.url);
+    const info = await resolveMarkdownRequest(ctx, {
+      sessionId: url.searchParams.get('sessionId'), path: url.searchParams.get('path'),
+    });
+    if (!info.writeAllowed) throw userError('markdown sidecars are read-only outside the session workspace', 403, 'outside-workspace');
+    const sha = url.searchParams.get('sha256') || url.searchParams.get('revisionSha256');
+    const object = await readMarkdownHistoryObject(info.document, sha);
+    const { bytes: _bytes, ...rest } = object;
+    return json(200, { ok: true, ...rest });
+  });
+
+  route('md/batches', ['GET', 'POST'], 'buffered', async (request) => {
+    if (request.method === 'GET') {
+      const url = new URL(request.url);
+      const info = await resolveMarkdownRequest(ctx, {
+        sessionId: url.searchParams.get('sessionId'), path: url.searchParams.get('path'),
+      });
+      if (!info.writeAllowed) throw userError('markdown sidecars are read-only outside the session workspace', 403, 'outside-workspace');
+      const batchId = url.searchParams.get('batchId');
+      const file = url.searchParams.get('file');
+      if (file) return json(200, { ok: true, ...(await readMarkdownBatchFile(info.document, batchId, file)) });
+      const batch = await readMarkdownBatch(info.document, batchId);
+      return json(200, { ok: true, batchId: batch.batchId, state: batch.state, packet: batch.packet, events: batch.events });
+    }
+    const payload = await mdJsonBody(request);
+    const info = await resolveMarkdownRequest(ctx, payload);
+    if (!info.writeAllowed) throw userError('markdown batches are read-only outside the session workspace', 403, 'outside-workspace');
+    return json(200, await createMarkdownBatch(info.document, payload));
+  });
+
+  route('md/receipts', ['POST'], 'buffered', async (request) => {
+    const payload = await mdJsonBody(request);
+    const info = await resolveMarkdownRequest(ctx, payload);
+    if (!info.writeAllowed) throw userError('markdown receipts are read-only outside the session workspace', 403, 'outside-workspace');
+    return json(200, await recordMarkdownReceipt(info.document, payload));
+  });
+
+  route('md/image', ['GET'], 'buffered', async (request) => {
+    const url = new URL(request.url);
+    const sessionId = url.searchParams.get('sessionId');
+    const assetId = url.searchParams.get('assetId');
+    if (!sessionId) throw userError('missing sessionId', 400, 'missing-session');
+    if (!ctx.sessions.get(sessionId)) throw userError('session is not live; open the session first', 404, 'session-not-live');
+    const image = await readMarkdownImage(sessionId, assetId);
+    if (!image) throw userError('image asset not found or expired', 404, 'image-not-found');
+    return new Response(image.bytes, {
+      status: 200,
+      headers: {
+        'content-type': image.mime,
+        'content-length': String(image.bytes.length),
+        'x-content-type-options': 'nosniff',
+        'cache-control': 'private, no-store',
+      },
+    });
+  });
+
+  route('md/capabilities', ['GET'], 'buffered', async () => json(200, {
+    ok: true, documentType: 'markdown', extensions: ['md', 'markdown'],
+    editable: false, annotatable: true, schema: MD_SCHEMA,
+    projectionVersion: 'md-T-v1', projectionEngine: 'markdown-it@15.1.0',
+    imageLimits: IMAGE_LIMITS,
+    commands: ['md/document', 'md/annotations', 'md/snapshots', 'md/history', 'md/batches', 'md/receipts', 'md/image'],
+  }));
 
   ctx.effect(() => {
     return () => {

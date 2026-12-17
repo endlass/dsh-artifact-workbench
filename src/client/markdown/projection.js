@@ -169,7 +169,7 @@ function inlineFlatten(inlineToken) {
         append('\n');
         break;
       case 'image':
-        objects.push({ at: length, objectKind: 'image' });
+        objects.push({ at: length, objectKind: 'image', source: token.attrGet ? token.attrGet('src') : null });
         break;
       case 'em_open':
       case 'em_close':
@@ -228,7 +228,7 @@ function scanTokens(tokens) {
             break;
           }
           for (const object of flat.objects) {
-            units.push({ unit: 'opaque', objectKind: object.objectKind, sourceLines });
+            units.push({ unit: 'opaque', objectKind: object.objectKind, source: object.source ?? null, sourceLines });
           }
         } else {
           pushBlock(units, {
@@ -370,7 +370,7 @@ export async function projectMarkdown(rawBytes) {
   for (const unit of scanned.units) {
     if (unit.unit === 'opaque') {
       const id = `o${objects.length}`;
-      objects.push({ id, objectKind: unit.objectKind, at, sourceLines: unit.sourceLines || null });
+      objects.push({ id, objectKind: unit.objectKind, at, source: unit.source ?? null, sourceLines: unit.sourceLines || null });
       boundaries.push({ at, kind: 'opaque', blockId: id, objectKind: unit.objectKind });
       continue;
     }
@@ -399,7 +399,7 @@ export async function projectMarkdown(rawBytes) {
     }
     for (const object of block.objects) {
       const id = `o${objects.length}`;
-      objects.push({ id, objectKind: object.objectKind, at: block.tStart + object.at, blockId: block.blockId });
+      objects.push({ id, objectKind: object.objectKind, at: block.tStart + object.at, blockId: block.blockId, source: object.source ?? null });
       boundaries.push({
         at: block.tStart + object.at, kind: 'opaque',
         blockId: block.blockId, objectKind: object.objectKind,

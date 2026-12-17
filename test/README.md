@@ -44,6 +44,7 @@ Tests write only to OS temp directories and the plugin storage root
 | `history-immutable.mjs` | ✅ | deck fixture |
 | `annotation-identity.mjs` | ✅ | — (pure `repairAnnotations` matrix) |
 | `md-text-quote.mjs` | ✅ | devDependencies from `npm ci` (`markdown-it@15.1.0`) |
+| `md-routes.mjs` | ✅ | Temp workspace + fake ctx (pure Node; no DSH desktop) |
 | `fonts-kit.mjs` | — | LibreOffice Kit |
 | `host-smoke.mjs` | — | LibreOffice Kit + python-pptx |
 | `annotation-multi.mjs` | — | LibreOffice Kit |
