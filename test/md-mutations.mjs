@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -68,6 +68,28 @@ try {
   assert.equal(sha(await readFile(sidecarPath)), sidecarBefore);
   passed += 1;
   console.log('[ok] projection-version change alone: pending, origin unchanged, no write');
+
+  // Atomic external replacement (write temp + rename) also becomes pending.
+  const atomicFile = join(work, 'atomic.md');
+  await writeFile(atomicFile, base, 'utf8');
+  const atomicBase = await loadMarkdownDocument(atomicFile, { writeAllowed: true, workspaceRelPath: 'atomic.md' });
+  const at = atomicBase.document.projection.T.indexOf('第一段');
+  const atomicCreated = await mutateMarkdownAnnotations(atomicBase.document, {
+    op: 'create', opId: 'op-atomic', baseRevisionSha256: atomicBase.document.revisionSha256,
+    baseGeneration: 0, start: at, end: at + 3, body: '原子替换基准批注',
+  });
+  const atomicSidecar = `${atomicFile}.workbench/annotations.json`;
+  const atomicBefore = sha(await readFile(atomicSidecar));
+  const atomicTmp = join(work, 'atomic.tmp');
+  await writeFile(atomicTmp, `${base}\n原子替换追加。\n`, 'utf8');
+  await rename(atomicTmp, atomicFile);
+  const atomicLoaded = await loadMarkdownDocument(atomicFile, { writeAllowed: true, workspaceRelPath: 'atomic.md' });
+  const atomicView = await getMarkdownAnnotations(atomicLoaded.document);
+  assert.equal(atomicView.annotations[0].location.state, 'pending');
+  assert.equal(JSON.stringify(atomicView.annotations[0].origin), JSON.stringify(atomicCreated.annotation.origin));
+  assert.equal(sha(await readFile(atomicSidecar)), atomicBefore);
+  passed += 1;
+  console.log('[ok] external atomic replace (temp + rename): pending, origin unchanged, no auto-rebind/write');
 
   // The persisted origin fields survive a reload as stored.
   const sidecar = JSON.parse(await readFile(sidecarPath, 'utf8'));

@@ -24,7 +24,9 @@ try {
   const page = await fetch(origin + artifact.url);
   assert.equal(page.status, 200);
   const body = await page.text();
-  assert.ok(body.includes('__dsh-bridge.js'));
+  assert.ok(body.includes('data-dsh-bridge="inline"'));
+  assert.ok(body.includes('dsh-html-pick'));
+  assert.ok(!/<script[^>]+src=["'][^"']*__dsh-bridge\.js/.test(body));
   assert.ok(body.includes('id="title"'));
   const bridge = await fetch(`${origin}${ARTIFACT_ROUTE}/${artifact.token}/__dsh-bridge.js`);
   assert.equal(bridge.status, 200);

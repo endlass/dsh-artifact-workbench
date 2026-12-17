@@ -392,6 +392,34 @@ try {
   assert.equal(trav.body.images[3].reason, 'missing-or-symlink');
   assert.equal(trav.body.images.some((i) => i.assetId), false);
   ok('image sources reject ../ traversal, absolute paths, hidden .workbench and symlinks');
+
+  // A Markdown document that is itself a symlink must fail closed before sidecar/read.
+  const linkedDoc = join(workspace, 'linked.md');
+  await symlink(docPath, linkedDoc);
+  const linkedView = await call('GET', '/md/document', undefined, { sessionId, path: linkedDoc });
+  assert.equal(linkedView.status, 403);
+  assert.equal(linkedView.body.code, 'unsafe-path');
+  ok('symlinked markdown documents are rejected 403 unsafe-path');
+
+  // Pre-snapshot must fail before a batch directory/event or any possible send exists.
+  const sfDoc = join(workspace, 'snapshot-failure.md');
+  await writeFile(sfDoc, '# snapshot failure\n\nbody text\n', 'utf8');
+  const sfView = await call('GET', '/md/document', undefined, { sessionId, path: sfDoc });
+  const sfRev = sfView.body.document.revisionSha256;
+  await mkdir(`${sfDoc}.workbench/history`, { recursive: true });
+  await writeFile(join(`${sfDoc}.workbench`, 'history', `${sfRev}.md`), 'corrupted history object', 'utf8');
+  const sf = await call('POST', '/md/batches', {
+    sessionId, path: sfDoc, baseRevisionSha256: sfRev, baseGeneration: 0,
+    annotationIds: [], generalNote: 'pre-snapshot fail',
+  });
+  assert.equal(sf.status, 409, sf.text);
+  assert.equal(sf.body.code, 'history-conflict');
+  assert.equal(await exists(`${sfDoc}.workbench/batches`), false, 'no batch may exist after pre-snapshot failure');
+  const sfSnap = await call('POST', '/md/snapshots', { sessionId, path: sfDoc, baseRevisionSha256: sfRev });
+  assert.equal(sfSnap.status, 409);
+  assert.equal(sfSnap.body.code, 'history-conflict');
+  assert.equal(await readFile(join(`${sfDoc}.workbench`, 'history', `${sfRev}.md`), 'utf8'), 'corrupted history object');
+  ok('pre-snapshot failure (history conflict) prevents batch creation/send and never overwrites the object');
   console.log(`ALL MD STATE/ROUTE TESTS PASSED (${passed} groups)`);
 } finally {
   await rm(work, { recursive: true, force: true });
