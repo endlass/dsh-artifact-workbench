@@ -891,4 +891,4 @@ function createMarkdownModule(require) {
   };
 }
 
-export { createMarkdownModule };
+export { createMarkdownModule, buildReviewMessage };

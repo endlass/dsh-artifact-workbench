@@ -21,10 +21,11 @@ const { codePointLength, codePointSlice } = await import('../src/client/markdown
 const workspace = join(work, 'workspace');
 await mkdir(workspace, { recursive: true });
 const sessionId = 'md-test-session';
+const sessionsMap = new Map([[sessionId, { id: sessionId }]]);
 const routes = new Map();
 const fakeCtx = {
-  sessions: { get: (id) => (id === sessionId ? { id } : undefined) },
-  workingDirectory: { get: () => workspace },
+  sessions: { get: (id) => sessionsMap.get(id) },
+  workingDirectory: { get: (session) => (session && session.cwd) || workspace },
   connection: { fetch: { register(route) { routes.set(route.path, route); return () => routes.delete(route.path); } } },
   webServer: { register() { return () => {}; }, getOrigin() { return 'http://127.0.0.1:0'; } },
   tools: { register() { return () => {}; } },
@@ -420,6 +421,33 @@ try {
   assert.equal(sfSnap.body.code, 'history-conflict');
   assert.equal(await readFile(join(`${sfDoc}.workbench`, 'history', `${sfRev}.md`), 'utf8'), 'corrupted history object');
   ok('pre-snapshot failure (history conflict) prevents batch creation/send and never overwrites the object');
+
+  // Same-named documents in different session workspaces get distinct docIds/sidecars;
+  // an unknown/live-session breach is rejected before path resolution.
+  const otherWs = join(work, 'other-workspace');
+  await mkdir(otherWs, { recursive: true });
+  await writeFile(join(otherWs, 'same-name.md'), '# 同名文件 B\n\n另一会话的同名文档。\n', 'utf8');
+  await writeFile(join(workspace, 'same-name.md'), '# 同名文件 A\n\n本会话的同名文档。\n', 'utf8');
+  sessionsMap.set('md-other-session', { id: 'md-other-session', cwd: otherWs });
+  const sameA = await call('GET', '/md/document', undefined, { sessionId, path: 'same-name.md' });
+  const sameB = await call('GET', '/md/document', undefined, { sessionId: 'md-other-session', path: 'same-name.md' });
+  assert.equal(sameA.status, 200); assert.equal(sameB.status, 200);
+  assert.notEqual(sameA.body.document.docId, sameB.body.document.docId);
+  assert.equal(sameA.body.document.workspaceRelPath, 'same-name.md');
+  assert.equal(sameB.body.document.workspaceRelPath, 'same-name.md');
+  const bCreated = await call('POST', '/md/annotations', {
+    sessionId: 'md-other-session', path: 'same-name.md', op: 'create', opId: 'op-same-b',
+    baseRevisionSha256: sameB.body.document.revisionSha256, baseGeneration: 0, start: 2, end: 6, body: 'B 会话批注',
+  });
+  assert.equal(bCreated.status, 200, bCreated.text);
+  const sameAAfter = await call('GET', '/md/document', undefined, { sessionId, path: 'same-name.md' });
+  assert.equal(sameAAfter.body.annotations.length, 0, 'session A must not see session B same-name annotations');
+  assert.equal(await exists(join(workspace, 'same-name.md.workbench')), false);
+  assert.equal(await exists(join(otherWs, 'same-name.md.workbench', 'annotations.json')), true);
+  const unknownSession = await call('GET', '/md/document', undefined, { sessionId: 'not-a-live-session', path: 'same-name.md' });
+  assert.equal(unknownSession.status, 404);
+  assert.equal(unknownSession.body.code, 'session-not-live');
+  ok('same-name cross-session isolation: distinct docId/sidecars, unknown session 404');
   console.log(`ALL MD STATE/ROUTE TESTS PASSED (${passed} groups)`);
 } finally {
   await rm(work, { recursive: true, force: true });

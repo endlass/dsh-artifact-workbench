@@ -12,7 +12,7 @@ import { join } from 'node:path';
 
 const work = await mkdtemp(join(tmpdir(), 'wb-md-mutations-'));
 process.env.ARTIFACT_WORKBENCH_STORAGE = join(work, 'storage');
-const { loadMarkdownDocument, mutateMarkdownAnnotations, getMarkdownAnnotations, readMarkdownSidecar } =
+const { loadMarkdownDocument, mutateMarkdownAnnotations, getMarkdownAnnotations, readMarkdownSidecar, withMarkdownLock } =
   await import('../lib/markdown/store.mjs');
 
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -95,6 +95,22 @@ try {
   const sidecar = JSON.parse(await readFile(sidecarPath, 'utf8'));
   assert.equal(JSON.stringify(sidecar.annotations[0].origin), originJson);
   assert.equal((await readMarkdownSidecar(loaded.document)).state, 'available');
+  // Lock failure/read-error branch: a throwing task must release the queue for the next task.
+  const lockKey = 'wb-md-lock-failure-' + process.pid;
+  await assert.rejects(() => withMarkdownLock(lockKey, async () => { throw new Error('simulated read failure'); }), /simulated read failure/);
+  assert.equal(await withMarkdownLock(lockKey, async () => 'next-task-ran'), 'next-task-ran');
+  passed += 1;
+  console.log('[ok] lock task rejection/read failure: next task on same key is not stuck');
+
+  // Serial order: concurrent tasks on one canonical key execute in submission order.
+  const order = [];
+  const key2 = 'wb-md-order-' + process.pid;
+  const first = withMarkdownLock(key2, async () => { order.push('a-start'); await new Promise((r) => setTimeout(r, 30)); order.push('a-end'); });
+  const second = withMarkdownLock(key2, async () => { order.push('b'); });
+  await Promise.all([first, second]);
+  assert.deepEqual(order, ['a-start', 'a-end', 'b']);
+  passed += 1;
+  console.log('[ok] serial order: same-key tasks run a-start → a-end → b (out-of-order overwrite prevented)');
   console.log(`ALL MD MUTATION MATRIX TESTS PASSED (${passed} cases)`);
 } finally {
   await rm(work, { recursive: true, force: true });

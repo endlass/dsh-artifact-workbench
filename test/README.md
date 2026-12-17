@@ -46,6 +46,8 @@ Tests write only to OS temp directories and the plugin storage root
 | `md-text-quote.mjs` | ✅ | devDependencies from `npm ci` (`markdown-it@15.1.0`) |
 | `md-routes.mjs` | ✅ | Temp workspace + fake ctx (pure Node; no DSH desktop) |
 | `md-mutations.mjs` | ✅ | Temp dir + pure store (G1.3 mutation matrix, no DSH desktop) |
+| `md-recovery.mjs` | ✅ | Temp dir + pure store (prepared/dispatching restart drill, no DSH desktop) |
+| `md-packet.mjs` | ✅ | Pure Node (ReviewPacket partition/escaping/size limit) |
 | `fonts-kit.mjs` | — | LibreOffice Kit |
 | `host-smoke.mjs` | — | LibreOffice Kit + python-pptx |
 | `annotation-multi.mjs` | — | LibreOffice Kit |
