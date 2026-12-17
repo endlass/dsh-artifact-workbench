@@ -470,7 +470,7 @@ function createMarkdownModule(require) {
     }, [hoverId, state]);
 
     React.useEffect(function () {
-      function invalidate() { contextSeqRef.current += 1; setContextMenu(null); }
+      function invalidate() { contextSeqRef.current += 1; setContextMenu(null); setHoverId(null); }
       function onVisibility() { if (document.visibilityState === 'hidden') invalidate(); }
       window.addEventListener('blur', invalidate);
       document.addEventListener('visibilitychange', onVisibility);
@@ -1267,6 +1267,16 @@ function createMarkdownModule(require) {
       const id = idFromMark(mark);
       if (id) setHoverId(id);
     }
+    function onReaderMouseOut(event) {
+      const target = event.target;
+      const mark = target && target.closest && target.closest('mark[data-md-fragment]');
+      if (!mark) return;
+      const id = idFromMark(mark);
+      if (!id) return;
+      const related = event.relatedTarget;
+      if (related && related.closest && related.closest('mark[data-md-fragment]')) return;
+      setHoverId(function (prev) { return prev === id ? null : prev; });
+    }
     function onReaderClick(event) {
       const target = event.target;
       if (!target || !target.closest) return;
@@ -1305,13 +1315,15 @@ function createMarkdownModule(require) {
       const badgeText = isDoc ? '整篇附注' : (quoteNumber[annotation.id] ? ('#' + quoteNumber[annotation.id]) : '引文');
       const editing = editingId === annotation.id;
       const actions = [];
-      if (isDraft) {
-        actions.push(h('button', { key: 'edit', type: 'button', 'data-md-action': 'edit-annotation', onClick: function (event) { event.stopPropagation(); startEdit(annotation); } }, '编辑'));
+      if (!editing) {
+        if (isDraft) {
+          actions.push(h('button', { key: 'edit', type: 'button', 'data-md-action': 'edit-annotation', onClick: function (event) { event.stopPropagation(); startEdit(annotation); } }, '编辑'));
+        }
+        if (annotation.businessStatus === 'submitted' && (loc === 'pending' || loc === 'bound')) {
+          actions.push(h('button', { key: 'resolve', type: 'button', 'data-md-action': 'resolve-annotation', disabled: busy, onClick: function (event) { event.stopPropagation(); resolveOne(annotation); } }, '已处理'));
+        }
+        actions.push(h('button', { key: 'delete', type: 'button', 'data-md-action': 'delete-annotation', disabled: busy, onClick: function (event) { event.stopPropagation(); requestDelete(annotation); } }, isDraft ? '删除' : '移除'));
       }
-      if (annotation.businessStatus === 'submitted' && (loc === 'pending' || loc === 'bound')) {
-        actions.push(h('button', { key: 'resolve', type: 'button', 'data-md-action': 'resolve-annotation', disabled: busy, onClick: function (event) { event.stopPropagation(); resolveOne(annotation); } }, '已处理'));
-      }
-      actions.push(h('button', { key: 'delete', type: 'button', 'data-md-action': 'delete-annotation', disabled: busy, onClick: function (event) { event.stopPropagation(); requestDelete(annotation); } }, isDraft ? '删除' : '移除'));
       let bodyNode;
       if (editing) {
         bodyNode = h('div', { className: 'md-card-editing' },
@@ -1335,7 +1347,7 @@ function createMarkdownModule(require) {
           h('span', { className: 'md-badge' }, status)),
         isDoc ? h('div', { className: 'md-card-exact' }, '整篇附注（不关联原文）') : h('div', { className: 'md-card-exact' }, annotation.origin ? annotation.origin.exact : ''),
         bodyNode,
-        h('div', { className: 'md-card-actions' }, actions));
+        editing ? null : h('div', { className: 'md-card-actions' }, actions));
     });
 
     const highlightCards = visibleHighlights.map(function (highlight) {
@@ -1358,7 +1370,7 @@ function createMarkdownModule(require) {
     const side = h('aside', { className: 'md-side', 'data-md-side': '' },
       h('div', { className: 'md-side-title', style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
         h('span', null, t('review') + '（' + visibleComments.length + '）'),
-        h('button', { type: 'button', className: 'md-btn', 'data-md-action': 'add-from-selection', onClick: openContextFromExplicitSelection }, '添加批注（当前选区）'),
+        h('button', { type: 'button', className: 'md-btn', 'data-md-action': 'add-from-selection', onMouseDown: function (event) { event.preventDefault(); }, onClick: openContextFromExplicitSelection }, '添加批注（当前选区）'),
         h('button', { type: 'button', className: 'md-btn', 'data-md-action': 'add-document-note', onClick: function () { setDocNoteOpen(!docNoteOpen); setDocNoteBody(''); } }, '+ 整篇附注')),
       h('div', { className: 'md-highlight-note', style: { marginBottom: '8px' } }, '选中正文后右键（或 ⌘/Ctrl+Shift+M / 侧栏「添加批注（当前选区）」）：添加批注 / 高亮标注 / 复制。选中不再自动弹框。'),
       docNoteForm,
@@ -1504,7 +1516,7 @@ function createMarkdownModule(require) {
         h('main', { className: 'md-main' },
           h('article', {
             className: 'md-reader', 'data-md-content': '', ref: contentRef,
-            onContextMenu: onReaderContextMenu, onMouseOver: onReaderMouseOver, onMouseLeave: function () { setHoverId(null); }, onClick: onReaderClick,
+            onContextMenu: onReaderContextMenu, onMouseOver: onReaderMouseOver, onMouseOut: onReaderMouseOut, onMouseLeave: function () { setHoverId(null); }, onClick: onReaderClick,
           }, contentChildren)),
         side),
       bottom,

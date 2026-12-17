@@ -596,6 +596,12 @@ try {
     const errorGuardAt = source.indexOf("if (state.phase === 'error')");
     const renderDataAt = source.indexOf('const data = state.data;', loadingGuardAt);
     assert.ok(loadingGuardAt > 0 && errorGuardAt > loadingGuardAt && renderDataAt > errorGuardAt);
+    assert.ok(source.includes('function onReaderMouseOut(event)'));
+    assert.ok(source.includes('onMouseOut: onReaderMouseOut'));
+    assert.ok(source.includes('onMouseDown: function (event) { event.preventDefault(); }'));
+    assert.ok(source.includes('if (!editing) {'));
+    assert.ok(source.includes('editing ? null : h(\'div\', { className: \'md-card-actions\' }, actions)'));
+    assert.ok(source.includes('setHoverId(null); }'));
     assert.ok(source.includes('function openContextFromExplicitSelection()'));
     assert.ok(source.includes("'data-md-action': 'add-from-selection'"));
     assert.ok(source.includes('fragmentIndexRef.current[id]'));
@@ -641,7 +647,38 @@ try {
       const loadedTree = Captured({ resourceAddress: rfile, sessionId: 'md-v23-session' });
       assert.equal(loadedTree.props['data-artifact-md-ready'], '1');
       assert.equal(loadedTree.props['data-md-state'], 'empty');
+      // A10c — B07 feedback: while editing a draft, the outer 编辑/删除 buttons must disappear; only save/cancel remain.
+      const efile = await mkdoc('a10-edit.md', '# 编辑态冒烟\n\n编辑态原文甲乙丙丁。\n');
+      const eq = await quote(efile, '待编辑意见', '编辑态原文');
+      const edoc = await load(efile);
+      const er = await store.getMarkdownReviewData(edoc);
+      const edata = {
+        document: { docId: edoc.docId, sessionId: 'md-v23-session', workspaceRelPath: edoc.workspaceRelPath, displayPath: edoc.workspaceRelPath, byteLength: edoc.byteLength, revisionSha256: edoc.revisionSha256, projectionVersion: edoc.projectionVersion, projectionSha256: edoc.projectionSha256, editable: false, annotatable: true, writeAllowed: true },
+        projection: edoc.projection, ...er, images: [],
+      };
+      const collect = function (node, out) {
+        out = out || [];
+        if (node === null || node === undefined || typeof node === 'boolean') return out;
+        if (Array.isArray(node)) { for (const c of node) collect(c, out); return out; }
+        if (typeof node === 'object') { if (node.props) { out.push(node); collect(node.props.children, out); } }
+        return out;
+      };
+      const actionOf = function (tree) { return collect(tree).filter(function (n) { return n.type === 'button' && n.props && n.props['data-md-action']; }).map(function (n) { return n.props['data-md-action']; }); };
+      hookStates[stateIdx] = { phase: 'ok', data: edata, error: null };
+      cursor = 0;
+      const editReady = Captured({ resourceAddress: efile, sessionId: 'md-v23-session' });
+      assert.ok(actionOf(editReady).includes('edit-annotation'), 'draft card shows 编辑 before edit');
+      // hook order in component: editingId is stateIdx+8, editBody is stateIdx+9.
+      hookStates[stateIdx + 11] = eq.annotation.id;
+      hookStates[stateIdx + 12] = eq.annotation.body;
+      cursor = 0;
+      const editingTree = Captured({ resourceAddress: efile, sessionId: 'md-v23-session' });
+      const editingActions = actionOf(editingTree);
+      assert.equal(editingActions.includes('edit-annotation'), false, '编辑 button must disappear while editing');
+      assert.equal(editingActions.includes('delete-annotation'), false, '删除 button must not sit next to editing controls');
+      assert.ok(editingActions.includes('save-edit') && editingActions.includes('cancel-edit'));
       ok('A10b 真实组件 loading + loaded 两阶段渲染冒烟：修复沉浸阅读空白回归，列表/代码/表格/Mermaid 数据渲染不抛错');
+      ok('A10c 编辑态回归：进入编辑后外层「编辑/删除」按钮消失，仅保留「保存修改/取消」（B07 批注 1 修复）');
     }
 
     ok('A10 源码级事件归属断言：无 mouseup 自动弹；右键仅落点命中 getClientRects + 同实例 + 非链接/角标/按钮；Esc 层级 confirm→menu→selection→edit→fullscreen、activeInstance+IME 守卫、复制取 T 切片；真实鼠标/键盘由 B07 复验');
