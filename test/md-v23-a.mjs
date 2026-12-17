@@ -591,7 +591,10 @@ try {
     assert.ok(source.includes('navigator.clipboard.writeText(c.exact)'), 'copy must use the frozen T slice, not Selection.toString()');
     assert.ok(source.includes('if (typeof navigator') || source.includes("typeof navigator.clipboard.writeText"));
     assert.equal(source.includes('mark[data-annotation-id="${'), false, 'no arbitrary ID interpolation into CSS selector');
-    assert.ok(source.includes("Array.from(root.querySelectorAll('mark[data-annotation-ids]'))"));
+    assert.ok(source.includes('function openContextFromExplicitSelection()'));
+    assert.ok(source.includes("'data-md-action': 'add-from-selection'"));
+    assert.ok(source.includes('fragmentIndexRef.current[id]'));
+    assert.ok(source.includes('buildFragmentIndex(slices)'));
     ok('A10 源码级事件归属断言：无 mouseup 自动弹；右键仅落点命中 getClientRects + 同实例 + 非链接/角标/按钮；Esc 层级 confirm→menu→selection→edit→fullscreen、activeInstance+IME 守卫、复制取 T 切片；真实鼠标/键盘由 B07 复验');
   }
 

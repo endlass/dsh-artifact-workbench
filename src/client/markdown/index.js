@@ -12,6 +12,7 @@
 import { codePointLength, codePointSlice, utf16ToCodePoint, createOrigin } from './projection.js';
 import { buildReviewMessage } from './review-message.js';
 import { deriveReviewState, annotationScope, annotationVisibility, annotationDisposition, hasPromptAcceptance } from './review-state.js';
+import { sliceBlocks, buildFragmentIndex } from './slices.js';
 
 const MD_NS = 'dsh-artifact-workbench-md';
 const RENDERER_ID = 'dsh-artifact-workbench/md';
@@ -45,14 +46,26 @@ const CSS = `
 [data-artifact-md-root] .md-list-item-wrap[data-md-list-marker]::before{content:attr(data-md-list-marker);left:0;width:15px;text-align:right;font-variant-numeric:tabular-nums}
 [data-artifact-md-root] .md-list-item-wrap[data-md-list-continuation="1"]::before{content:none}
 [data-artifact-md-root] .md-code{position:relative;margin:0 0 12px;border:1px solid var(--dsw-alias-border-l2,#d0d7de);border-radius:6px;overflow:hidden}
-[data-artifact-md-root] .md-code-lang{font-size:11px;padding:2px 8px;color:var(--dsw-alias-label-secondary,#59636e);border-bottom:1px solid var(--dsw-alias-border-l2,#d0d7de);background:var(--dsw-alias-markdown-code-block,#f6f8fa)}
+[data-artifact-md-root] .md-code-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 8px;border-bottom:1px solid var(--dsw-alias-border-l2,#d0d7de);background:var(--dsw-alias-markdown-code-block,#f6f8fa)}
+[data-artifact-md-root] .md-code-lang{font-size:11px;color:var(--dsw-alias-label-secondary,#59636e)}
+[data-artifact-md-root] .md-code-copy{font:inherit;font-size:11px;padding:1px 7px;border:1px solid var(--dsw-alias-border-l2,#d0d7de);border-radius:5px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-secondary,#59636e);cursor:pointer}
+[data-artifact-md-root] .md-code-copy:hover{background:var(--dsw-alias-interactive-bg-hover,#f2f4f7)}
+[data-artifact-md-root] .md-tok-keyword{color:var(--dsw-alias-brand-primary,#2563eb);font-weight:600}
+[data-artifact-md-root] .md-tok-string{color:color-mix(in srgb,currentColor 55%,#0a8f6a)}
+[data-artifact-md-root] .md-tok-comment{color:var(--dsw-alias-label-tertiary,#6e7781);font-style:italic}
+[data-artifact-md-root] .md-tok-number{color:color-mix(in srgb,currentColor 55%,#b45309)}
+[data-artifact-md-root] .md-tok-literal{color:color-mix(in srgb,currentColor 55%,#7c3aed)}
+[data-artifact-md-root] .md-tok-function{color:color-mix(in srgb,currentColor 55%,#7c3aed)}
+[data-artifact-md-root] .md-tail-badges{white-space:nowrap}
+[data-artifact-md-root] .md-badge-num{display:inline-block;font-size:10px;line-height:1.35;padding:0 4px;margin-left:2px;border-radius:999px;background:color-mix(in srgb,currentColor 12%,transparent);border:1px solid color-mix(in srgb,currentColor 22%,transparent);color:inherit;vertical-align:super;cursor:default;user-select:none}
+[data-artifact-md-root] .md-badge-overflow{font-weight:700}
 [data-artifact-md-root] pre.md-block{padding:10px 12px;margin:0;overflow:auto;font-size:13px;line-height:1.5;background:var(--dsw-alias-markdown-code-block,#f6f8fa);white-space:pre}
 [data-artifact-md-root] pre.md-block code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:inherit;background:transparent}
 [data-artifact-md-root] code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em;background:var(--dsw-alias-markdown-code-block,#f2f4f7);border-radius:3px;padding:0 3px}
 [data-artifact-md-root] table.md-table{border-collapse:collapse;margin:8px 0 14px;max-width:100%;font-size:13px}
 [data-artifact-md-root] table.md-table th,[data-artifact-md-root] table.md-table td{border:1px solid var(--dsw-alias-border-l2,#d0d7de);padding:4px 8px;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere}
 [data-artifact-md-root] table.md-table th{background:var(--dsw-alias-markdown-code-block,#f6f8fa);font-weight:600}
-[data-artifact-md-root] mark[data-md-highlight]{background:rgba(250,204,21,.34);color:inherit;border-radius:2px;padding:0 1px;cursor:pointer}
+[data-artifact-md-root] mark[data-md-highlight]{background:rgba(245,158,11,.16);color:inherit;border-radius:2px;padding:0 1px;cursor:pointer;box-shadow:inset 0 -1px 0 rgba(217,119,6,.32)}
 [data-artifact-md-root] mark[data-md-highlight][data-location='pending']{background:rgba(148,163,184,.25);text-decoration:line-through}
 [data-artifact-md-root] .md-side{flex:0 0 300px;max-width:340px;overflow:auto;padding:12px 12px 20px;border-left:1px solid var(--dsw-alias-border-l2,#d0d7de);background:var(--dsw-alias-bg-layer-1,#f8fafc)}
 [data-artifact-md-root] .md-side-title{font-weight:700;margin:0 0 8px;font-size:13px}
@@ -102,7 +115,8 @@ const CSS = `
 [data-artifact-md-root] .md-card[data-hover-linked="1"]{outline:2px solid var(--dsw-alias-brand-primary,#2563eb);outline-offset:1px}
 [data-artifact-md-root] .md-card[data-highlighted="1"]{outline:2px solid var(--dsw-alias-brand-primary,#2563eb);outline-offset:1px}
 [data-artifact-md-root] .md-side-group{margin:10px 0 4px;font-size:11px;font-weight:700;color:var(--dsw-alias-label-secondary,#59636e)}
-[data-artifact-md-root] mark[data-md-highlight="pure"]{background:rgba(59,130,246,.20);color:inherit;border-radius:2px;padding:0 1px;cursor:pointer}
+[data-artifact-md-root] mark[data-md-highlight="pure"]{background:rgba(96,165,250,.18);color:inherit;border-radius:2px;padding:0 1px;cursor:pointer}
+[data-artifact-md-root] mark[data-md-fragment][data-md-hover="1"]{box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-brand-primary,#2563eb) 35%,transparent);border-radius:3px}
 [data-artifact-md-root] .md-card[data-kind="highlight"]{border-style:dashed}
 [data-artifact-md-root] .md-card-editing textarea{width:100%;min-height:56px;font:inherit;font-size:12px;border:1px solid var(--dsw-alias-border-l2,#d0d7de);border-radius:5px;padding:4px 6px;background:var(--dsw-alias-bg-base,#fff);color:inherit}
 [data-artifact-md-root] .md-card-body{white-space:pre-wrap}
@@ -255,53 +269,6 @@ function safeLink(href) {
   return null;
 }
 
-function renderInlinePieces(block, marks) {
-  const runs = block.inlineRuns || [{ text: block.text, marks: [] }];
-  const hl = marks || [];
-  const out = [];
-  let cursor = block.tStart;
-  let key = 0;
-  for (const run of runs) {
-    const runStart = cursor;
-    const runEnd = runStart + codePointLength(run.text);
-    const cuts = new Set([runStart, runEnd]);
-    for (const mark of hl) {
-      if (mark.end <= runStart || mark.start >= runEnd) continue;
-      cuts.add(Math.max(runStart, mark.start));
-      cuts.add(Math.min(runEnd, mark.end));
-    }
-    const positions = Array.from(cuts).sort((a, b) => a - b);
-    for (let i = 0; i + 1 < positions.length; i += 1) {
-      const a = positions[i]; const b = positions[i + 1];
-      if (b <= a) continue;
-      const text = codePointSlice(block.text, a - block.tStart, b - block.tStart);
-      const covering = hl.filter((mark) => mark.start < b && mark.end > a);
-      const commentIds = covering.filter((m) => (m.kind || 'comment') === 'comment').map((m) => m.id);
-      const highlightIds = covering.filter((m) => m.kind === 'highlight').map((m) => m.id);
-      let node = text;
-      if (run.code) node = h('code', { key: 'c' + key }, node);
-      if (isSafeHttpLink(run.href)) {
-        node = h('a', { key: 'a' + key, href: safeLink(run.href), target: '_blank', rel: 'noopener noreferrer' }, node);
-      }
-      for (const mark of (run.marks || [])) {
-        if (mark === 'strong') node = h('strong', { key: 's' + key }, node);
-        else if (mark === 'em') node = h('em', { key: 'e' + key }, node);
-        else if (mark === 's') node = h('del', { key: 'd' + key }, node);
-      }
-      if (commentIds.length > 0 || highlightIds.length > 0) {
-        const attrs = { key: 'm' + key, 'data-md-highlight': '', 'data-annotation-ids': commentIds.join(' '), 'data-highlight-ids': highlightIds.join(' '), 'data-location': 'bound' };
-        if (commentIds.length > 0) { attrs['data-annotation-id'] = commentIds[0]; attrs.title = commentIds.join(', '); }
-        else { attrs['data-md-highlight'] = 'pure'; attrs.title = '高亮标注'; }
-        node = h('mark', attrs, node);
-      }
-      out.push(h('span', { key: 'p' + key }, node));
-      key += 1;
-    }
-    cursor = runEnd;
-  }
-  return out;
-}
-
 function renderObjectCard(object, imageInfo, sessionId) {
   const info = imageInfo || {};
   if (object.objectKind === 'image') {
@@ -341,6 +308,7 @@ function createMarkdownModule(require) {
     const seqRef = React.useRef(0);
     const stateRef = React.useRef(null);
     const autoUpdatedRef = React.useRef(null);
+    const fragmentIndexRef = React.useRef({});
 
     const stateHook = React.useState({ phase: 'loading', data: null, error: null });
     const state = stateHook[0]; const setState = stateHook[1];
@@ -404,6 +372,7 @@ function createMarkdownModule(require) {
         if (content && typeof content.loaded === 'function') content.loaded(data.document.revisionSha256);
         if (previous && previous.document && previous.document.revisionSha256 !== data.document.revisionSha256) {
           autoUpdatedRef.current = data.document.revisionSha256;
+          contextSeqRef.current += 1;
           setSelection(null);
           setContextMenu(null);
           setConfirmState(null);
@@ -457,7 +426,7 @@ function createMarkdownModule(require) {
           }
           return;
         }
-        if ((event.metaKey || event.ctrlKey) && event.shiftKey && (event.key === 'm' || event.key === 'M')) {
+        if (((event.metaKey || event.ctrlKey) && event.shiftKey && (event.key === 'm' || event.key === 'M')) || event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
           const sel = window.getSelection();
           const root = contentRef.current;
           if (!sel || sel.rangeCount !== 1 || !root) return;
@@ -486,6 +455,28 @@ function createMarkdownModule(require) {
       return function () { document.removeEventListener('pointerdown', onPointerDown, true); };
     }, [contextMenu]);
 
+    React.useEffect(function () {
+      const root = rootRef.current;
+      if (!root) return;
+      const entries = fragmentIndexRef.current[hoverId];
+      const wanted = new Set();
+      if (hoverId && entries) for (const f of entries.fragments) wanted.add(f.blockId + ':' + f.segmentIndex);
+      const els = Array.from(root.querySelectorAll('[data-md-fragment]'));
+      for (const el of els) {
+        const key = el.getAttribute('data-md-fragment');
+        if (wanted.has(key)) { el.setAttribute('data-md-hover', '1'); el.setAttribute('data-md-hover-id', String(hoverId)); }
+        else { el.removeAttribute('data-md-hover'); el.removeAttribute('data-md-hover-id'); }
+      }
+    }, [hoverId, state]);
+
+    React.useEffect(function () {
+      function invalidate() { contextSeqRef.current += 1; setContextMenu(null); }
+      function onVisibility() { if (document.visibilityState === 'hidden') invalidate(); }
+      window.addEventListener('blur', invalidate);
+      document.addEventListener('visibilitychange', onVisibility);
+      return function () { window.removeEventListener('blur', invalidate); document.removeEventListener('visibilitychange', onVisibility); };
+    }, []);
+
     function enterFullscreen() {
       fullscreenReturnRef.current = document.activeElement;
       if (sidebarRightService && typeof sidebarRightService.enterFullscreen === 'function') sidebarRightService.enterFullscreen();
@@ -508,6 +499,7 @@ function createMarkdownModule(require) {
         if (!annotation.origin || !Array.isArray(annotation.origin.segments)) continue;
         if (location !== 'bound') continue;
         if (annotationScope(annotation) !== 'quote') continue;
+        if (annotationVisibility(annotation) === 'hidden') continue;
         for (const segment of annotation.origin.segments) {
           (map[segment.blockId] || (map[segment.blockId] = [])).push({
             start: segment.start, end: segment.end, id: annotation.id, location, kind: 'comment',
@@ -670,6 +662,23 @@ function createMarkdownModule(require) {
       if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') { flash('当前环境不支持写入剪贴板，请手动复制'); return; }
       try { await navigator.clipboard.writeText(c.exact); flash('已复制'); }
       catch (error) { flash('复制失败，请手动复制'); }
+    }
+
+    async function copyCodeBlock(block) {
+      if (!block || !navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') { flash('当前环境不支持写入剪贴板，请手动复制'); return; }
+      try { await navigator.clipboard.writeText(block.text); flash('已复制代码'); }
+      catch (error) { flash('复制失败，请手动复制'); }
+    }
+
+    function openContextFromExplicitSelection() {
+      activeReaderId = instanceId;
+      const root = contentRef.current;
+      const sel = window.getSelection();
+      if (!root || !sel || sel.rangeCount !== 1) { flash('请先在正文选中至少 2 个可见字符'); return; }
+      const range = sel.getRangeAt(0);
+      if (range.collapsed || !root.contains(range.startContainer) || !root.contains(range.endContainer)) { flash('请先在正文选中至少 2 个可见字符'); return; }
+      const rect = range.getBoundingClientRect();
+      openContextFromRange(range, rect.right, rect.bottom, 'explicit');
     }
 
     function annotateFromContext() {
@@ -1038,10 +1047,17 @@ function createMarkdownModule(require) {
         && a.location && a.location.state === 'pending' && annotationDisposition(a) !== 'dismissed';
     });
     const visibleHighlights = highlights.filter(function (h) { return !h.location || h.location.state === 'bound' || h.location.state === 'pending'; });
-    const quoteComments = visibleComments.filter(function (a) { return annotationScope(a) === 'quote'; })
-      .sort(function (a, b) { return ((a.origin && a.origin.start) || 0) - ((b.origin && b.origin.start) || 0); });
+    const quoteComments = visibleComments.filter(function (a) {
+      return annotationScope(a) === 'quote' && a.location && a.location.state === 'bound';
+    }).sort(function (a, b) { return ((a.origin && a.origin.start) || 0) - ((b.origin && b.origin.start) || 0); });
     const quoteNumber = {};
     quoteComments.forEach(function (a, index) { quoteNumber[a.id] = index + 1; });
+    const flatMarks = [];
+    for (const list of Object.values(highlightsByBlock)) for (const mark of list) flatMarks.push(mark);
+    const slices = sliceBlocks(projection.blocks, flatMarks, { commentNumbers: quoteNumber });
+    const slicesByBlockId = {};
+    for (const slice of slices) slicesByBlockId[slice.blockId] = slice;
+    fragmentIndexRef.current = buildFragmentIndex(slices);
     const docNoteCount = visibleComments.filter(function (a) { return annotationScope(a) === 'document'; }).length;
     const headings = projection.blocks.filter(function (block) { return block.blockType === 'heading'; });
     const imagesByObject = {};
@@ -1077,6 +1093,63 @@ function createMarkdownModule(require) {
       return { depth, ordered, index, continuation: list.continuation === true, marker, style, className };
     }
 
+    function renderSliceSegments(block) {
+      const slice = slicesByBlockId[block.blockId];
+      if (!slice) return [];
+      const out = [];
+      for (let si = 0; si < slice.segments.length; si += 1) {
+        const seg = slice.segments[si];
+        let node = seg.text;
+        if (block.blockType === 'code_block') {
+          node = h('span', { className: 'md-tok md-tok-' + (seg.style.tokenType || 'plain') }, node);
+        } else {
+          if (seg.style.code) node = h('code', null, node);
+          if (isSafeHttpLink(seg.style.href)) node = h('a', { href: safeLink(seg.style.href), target: '_blank', rel: 'noopener noreferrer' }, node);
+          if (seg.style.strong) node = h('strong', null, node);
+          if (seg.style.em) node = h('em', null, node);
+          if (seg.style.del) node = h('del', null, node);
+        }
+        const hasComment = seg.commentIds.length > 0;
+        const hasHighlight = seg.highlightIds.length > 0;
+        if (hasComment || hasHighlight) {
+          const attrs = {
+            'data-md-fragment': block.blockId + ':' + si,
+            'data-annotation-ids': seg.commentIds.join(' '),
+            'data-highlight-ids': seg.highlightIds.join(' '),
+          };
+          if (hasComment) {
+            attrs['data-md-highlight'] = '';
+            attrs['data-annotation-id'] = seg.commentIds[0];
+            attrs.title = seg.commentIds.map(function (id) { return quoteNumber[id] ? ('#' + quoteNumber[id]) : '批注'; }).join(' ');
+          } else {
+            attrs['data-md-highlight'] = 'pure';
+            attrs.title = '高亮标注';
+          }
+          node = h('mark', attrs, node);
+        }
+        let badges = null;
+        if (seg.tailBadges.length > 0 || seg.tailOverflow > 0) {
+          const children = seg.tailBadges.map(function (badge) {
+            return h('span', {
+              key: 'bd-' + badge.id, className: 'md-badge-num', 'data-md-decor': '1',
+              'data-md-badge-id': badge.id, 'data-md-badge-number': String(badge.number ?? ''),
+              title: '批注 ' + (badge.number ? ('#' + badge.number) : ''),
+            }, badge.number ? ('#' + badge.number) : '#');
+          });
+          if (seg.tailOverflow > 0) {
+            children.push(h('span', {
+              key: 'overflow', className: 'md-badge-num md-badge-overflow', 'data-md-decor': '1',
+              'data-md-badge-overflow': String(seg.tailOverflow),
+              title: '同尾还有 ' + seg.tailOverflow + ' 条批注',
+            }, '+' + seg.tailOverflow));
+          }
+          badges = h('span', { className: 'md-tail-badges', 'data-md-decor': '1' }, children);
+        }
+        out.push(h(React.Fragment, { key: block.blockId + ':seg:' + si }, node, badges));
+      }
+      return out;
+    }
+
     const contentChildren = [];
     let standaloneIndex = 0;
     let i = 0;
@@ -1105,7 +1178,7 @@ function createMarkdownModule(require) {
           const tag = r === 0 ? 'th' : 'td';
           tableChildren.push(h('tr', { key: 'tr' + r }, cols.map(function (c) {
             const cell = colMap.get(c);
-            return h(tag, { key: cell.blockId, 'data-md-block': cell.blockId, className: 'md-block' }, renderInlinePieces(cell, highlightsByBlock[cell.blockId]));
+            return h(tag, { key: cell.blockId, 'data-md-block': cell.blockId, className: 'md-block' }, renderSliceSegments(cell));
           })));
         }
         const firstHint = (projection.layoutHints || {})[cells[0].blockId] || {};
@@ -1121,11 +1194,13 @@ function createMarkdownModule(require) {
         const id = 'mdh-' + instanceId + '-' + block.blockId;
         contentChildren.push(h(htag, {
           key: block.blockId, id, 'data-md-block': block.blockId, className: 'md-block', style: blockOuterStyle(block),
-        }, renderInlinePieces(block, highlightsByBlock[block.blockId])));
+        }, renderSliceSegments(block)));
       } else if (block.blockType === 'code_block') {
         contentChildren.push(h('div', { className: 'md-code', key: block.blockId, style: blockOuterStyle(block) },
-          h('div', { className: 'md-code-lang' }, (block.code && block.code.language) || 'code'),
-          h('pre', { 'data-md-block': block.blockId, className: 'md-block' }, h('code', null, block.text))));
+          h('div', { className: 'md-code-head' },
+            h('span', { className: 'md-code-lang' }, (block.code && block.code.language) || 'code'),
+            h('button', { type: 'button', className: 'md-code-copy', 'data-md-action': 'copy-code', 'data-md-block-id': block.blockId, onClick: function () { void copyCodeBlock(block); } }, '复制')),
+          h('pre', { 'data-md-block': block.blockId, className: 'md-block' }, h('code', null, renderSliceSegments(block)))));
       } else if (block.blockType === 'list_item_paragraph') {
         const meta = listMeta(block);
         contentChildren.push(h('div', {
@@ -1133,10 +1208,10 @@ function createMarkdownModule(require) {
           'data-md-list-depth': String(meta.depth), 'data-md-list-marker': meta.marker,
           'data-md-list-continuation': meta.continuation ? '1' : '0',
         },
-        h('div', { 'data-md-block': block.blockId, className: 'md-block' }, renderInlinePieces(block, highlightsByBlock[block.blockId]))));
+        h('div', { 'data-md-block': block.blockId, className: 'md-block' }, renderSliceSegments(block))));
       } else {
         contentChildren.push(h('p', { key: block.blockId, 'data-md-block': block.blockId, className: 'md-block', style: blockOuterStyle(block) },
-          renderInlinePieces(block, highlightsByBlock[block.blockId])));
+          renderSliceSegments(block)));
       }
       for (const object of (objectsByBlock[block.blockId] || [])) {
         contentChildren.push(renderObjectCard(object, imagesByObject[object.id], sessionId));
@@ -1159,10 +1234,39 @@ function createMarkdownModule(require) {
     }
     function focusAnnotation(id) {
       const root = rootRef.current;
+      const entry = fragmentIndexRef.current[id];
+      if (!root || !entry || entry.fragments.length === 0) return;
+      const keys = new Set(entry.fragments.map(function (f) { return f.blockId + ':' + f.segmentIndex; }));
+      const el = Array.from(root.querySelectorAll('[data-md-fragment]')).find(function (node) { return keys.has(node.getAttribute('data-md-fragment')); });
+      if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+    function idFromMark(mark) {
+      if (!mark) return null;
+      const comments = (mark.getAttribute('data-annotation-ids') || '').split(' ').filter(Boolean);
+      if (comments.length) return comments[0];
+      const highlights = (mark.getAttribute('data-highlight-ids') || '').split(' ').filter(Boolean);
+      return highlights[0] || null;
+    }
+    function onReaderMouseOver(event) {
+      const target = event.target;
+      const mark = target && target.closest && target.closest('mark[data-md-fragment]');
+      if (!mark) return;
+      const id = idFromMark(mark);
+      if (id) setHoverId(id);
+    }
+    function onReaderClick(event) {
+      const target = event.target;
+      if (!target || !target.closest) return;
+      if (target.closest('a, button')) return;
+      const mark = target.closest('mark[data-md-fragment]');
+      if (!mark) return;
+      const id = idFromMark(mark);
+      if (!id) return;
+      setHoverId(id);
+      const root = rootRef.current;
       if (!root) return;
-      const marks = Array.from(root.querySelectorAll('mark[data-annotation-ids]'));
-      const mark = marks.find(function (el) { return (' ' + (el.getAttribute('data-annotation-ids') || '') + ' ').indexOf(' ' + id + ' ') >= 0; });
-      if (mark && mark.scrollIntoView) mark.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      const card = Array.from(root.querySelectorAll('[data-md-card-id]')).find(function (node) { return node.getAttribute('data-md-card-id') === id; });
+      if (card && card.scrollIntoView) card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
 
     let docNoteForm = null;
@@ -1185,7 +1289,7 @@ function createMarkdownModule(require) {
       const isDoc = scope === 'document';
       const isDraft = annotation.businessStatus === 'draft';
       const status = statusText(annotation);
-      const badgeText = isDoc ? '整篇附注' : ('#' + (quoteNumber[annotation.id] || '?'));
+      const badgeText = isDoc ? '整篇附注' : (quoteNumber[annotation.id] ? ('#' + quoteNumber[annotation.id]) : '引文');
       const editing = editingId === annotation.id;
       const actions = [];
       if (isDraft) {
@@ -1206,7 +1310,7 @@ function createMarkdownModule(require) {
         bodyNode = h('div', { className: 'md-card-body' }, annotation.body || '');
       }
       return h('div', {
-        key: annotation.id, className: 'md-card', 'data-md-annotation-card': '', 'data-annotation-id': annotation.id,
+        key: annotation.id, className: 'md-card', 'data-md-annotation-card': '', 'data-annotation-id': annotation.id, 'data-md-card-id': annotation.id,
         'data-annotation-scope': scope, 'data-location-state': loc, 'data-business-status': annotation.businessStatus || 'draft',
         'data-status-label': status, 'data-highlighted': hoverId === annotation.id ? '1' : '0',
         onMouseEnter: function () { setHoverId(annotation.id); },
@@ -1224,14 +1328,12 @@ function createMarkdownModule(require) {
     const highlightCards = visibleHighlights.map(function (highlight) {
       const st = highlight.location && highlight.location.state === 'pending' ? '待核对' : '标注';
       return h('div', {
-        key: highlight.id, className: 'md-card', 'data-highlight-card': '', 'data-highlight-id': highlight.id,
+        key: highlight.id, className: 'md-card', 'data-highlight-card': '', 'data-highlight-id': highlight.id, 'data-md-card-id': highlight.id,
         'data-kind': 'highlight', 'data-location-state': highlight.location && highlight.location.state || 'bound',
-        onClick: function () {
-          const root = rootRef.current;
-          if (!root) return;
-          const mark = Array.from(root.querySelectorAll('mark[data-highlight-ids]')).find(function (el) { return (' ' + (el.getAttribute('data-highlight-ids') || '') + ' ').indexOf(' ' + highlight.id + ' ') >= 0; });
-          if (mark && mark.scrollIntoView) mark.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        },
+        'data-highlighted': hoverId === highlight.id ? '1' : '0',
+        onMouseEnter: function () { setHoverId(highlight.id); },
+        onMouseLeave: function () { setHoverId(function (prev) { return prev === highlight.id ? null : prev; }); },
+        onClick: function () { setHoverId(highlight.id); focusAnnotation(highlight.id); },
       },
         h('div', { className: 'md-card-meta' }, h('span', { className: 'md-badge' }, '高亮'), h('span', { className: 'md-badge' }, st)),
         h('div', { className: 'md-card-exact' }, highlight.origin ? highlight.origin.exact : ''),
@@ -1243,8 +1345,9 @@ function createMarkdownModule(require) {
     const side = h('aside', { className: 'md-side', 'data-md-side': '' },
       h('div', { className: 'md-side-title', style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
         h('span', null, t('review') + '（' + visibleComments.length + '）'),
+        h('button', { type: 'button', className: 'md-btn', 'data-md-action': 'add-from-selection', onClick: openContextFromExplicitSelection }, '添加批注（当前选区）'),
         h('button', { type: 'button', className: 'md-btn', 'data-md-action': 'add-document-note', onClick: function () { setDocNoteOpen(!docNoteOpen); setDocNoteBody(''); } }, '+ 整篇附注')),
-      h('div', { className: 'md-highlight-note', style: { marginBottom: '8px' } }, '选中正文后右键：添加批注 / 高亮标注 / 复制（⌘/Ctrl+Shift+M）。选中不再自动弹框。'),
+      h('div', { className: 'md-highlight-note', style: { marginBottom: '8px' } }, '选中正文后右键（或 ⌘/Ctrl+Shift+M / 侧栏「添加批注（当前选区）」）：添加批注 / 高亮标注 / 复制。选中不再自动弹框。'),
       docNoteForm,
       visibleComments.length === 0 ? h('div', { className: 'md-badge' }, '还没有批注。选中正文后右键添加批注或高亮。') : annotationCards,
       hiddenPending.length > 0 ? h('div', { className: 'md-side-group' }, '已隐藏待核对（' + hiddenPending.length + '）') : null,
@@ -1386,7 +1489,10 @@ function createMarkdownModule(require) {
       h('div', { className: 'md-layout' },
         toc,
         h('main', { className: 'md-main' },
-          h('article', { className: 'md-reader', 'data-md-content': '', ref: contentRef, onContextMenu: onReaderContextMenu }, contentChildren)),
+          h('article', {
+            className: 'md-reader', 'data-md-content': '', ref: contentRef,
+            onContextMenu: onReaderContextMenu, onMouseOver: onReaderMouseOver, onMouseLeave: function () { setHoverId(null); }, onClick: onReaderClick,
+          }, contentChildren)),
         side),
       bottom,
       bubble,
