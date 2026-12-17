@@ -6,6 +6,13 @@ import assert from 'node:assert/strict';
 import { chmod } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
+if (process.platform === 'win32') {
+  // The local lark-cli double is a POSIX shell script; Windows Node cannot spawn it.
+  // Feishu connector Windows support is not part of Gate 1b; keep the rest of the suite running.
+  console.log('[skip] Feishu connector smoke: POSIX fake-lark-cli fixture is not executable on win32');
+  process.exit(0);
+}
+
 process.env.ARTIFACT_WORKBENCH_LARK_CLI = fileURLToPath(new URL('./fixtures/fake-lark-cli', import.meta.url));
 await chmod(process.env.ARTIFACT_WORKBENCH_LARK_CLI, 0o755);
 

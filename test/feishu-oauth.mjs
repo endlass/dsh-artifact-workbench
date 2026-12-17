@@ -77,8 +77,10 @@ try {
   assert.equal(status.configured, true);
   const token = await oauth.loadFeishuToken();
   assert.equal(token.accessToken, 'access-1');
-  const mode = (await stat(join(work, 'feishu-token.json'))).mode & 0o777;
-  assert.equal(mode, 0o600);
+  if (process.platform !== 'win32') {
+    const mode = (await stat(join(work, 'feishu-token.json'))).mode & 0o777;
+    assert.equal(mode, 0o600);
+  }
   const raw = await readFile(join(work, 'feishu-token.json'), 'utf8');
   assert.ok(!raw.includes('secret_test'));
 

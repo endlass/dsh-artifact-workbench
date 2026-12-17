@@ -1,0 +1,2 @@
+# Keep text files (notably generated client.js) byte-identical on Windows and macOS.
+* text=auto eol=lf
