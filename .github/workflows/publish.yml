@@ -59,19 +59,17 @@ jobs:
         run: |
           VERSION="$(node -p "require('./package.json').version")"
           if [[ "$VERSION" == *-* ]]; then TAG=next; else TAG=latest; fi
-          if [[ "${USE_TRUSTED_PUBLISHING:-}" == "true" ]]; then
-            unset NODE_AUTH_TOKEN
+          if [[ -n "${NODE_AUTH_TOKEN:-}" ]]; then
+            echo "::notice title=publish mode::npm token (NPM_TOKEN secret)"
+            whoami="$(npm whoami 2>&1 || true)"
+            echo "::notice title=npm whoami::$(printf '%s' "$whoami" | tail -n 1 | cut -c1-300)"
+          elif [[ "${USE_TRUSTED_PUBLISHING:-}" == "true" ]]; then
             printf 'registry=https://registry.npmjs.org/\n' > "${RUNNER_TEMP:-/tmp}/npmrc-trusted"
             export NPM_CONFIG_USERCONFIG="${RUNNER_TEMP:-/tmp}/npmrc-trusted"
             echo "::notice title=publish mode::trusted publishing (GitHub OIDC, npm token not used)"
           else
-            echo "::notice title=publish mode::npm token (NPM_TOKEN secret)"
-            if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
-              echo "::error title=NPM_TOKEN missing::NPM_TOKEN secret 未注入（Repository secret，名称 NPM_TOKEN）"
-              exit 1
-            fi
-            whoami="$(npm whoami 2>&1 || true)"
-            echo "::notice title=npm whoami::$(printf '%s' "$whoami" | tail -n 1 | cut -c1-300)"
+            echo "::error title=NPM_TOKEN missing::NPM_TOKEN secret 未注入（Repository secret，名称 NPM_TOKEN）"
+            exit 1
           fi
           echo "publishing $VERSION with tag $TAG"
           set +e
