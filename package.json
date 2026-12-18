@@ -1,6 +1,6 @@
 {
   "name": "dsh-artifact-workbench",
-  "version": "0.15.1",
+  "version": "0.16.0",
   "description": "Artifact Workbench: Markdown + PPTX product workbench — read, ask, highlight, review and edit agent-generated deliverables in the DeepSeek Harness sidebar.",
   "type": "module",
   "main": "index.js",

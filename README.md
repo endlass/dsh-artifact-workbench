@@ -42,7 +42,7 @@ Artifact Workbench 是一个 [DSH（DeepSeek Harness）](https://github.com/deep
 ### 方式 A：DSH 插件页（推荐）
 
 1. 打开 DSH 的 Plugins / 插件页。
-2. 新增插件 → install bundle，target 填 npm 包名与版本：`dsh-artifact-workbench@0.15.1`（或本地目录）。
+2. 新增插件 → install bundle，target 填 npm 包名与版本：`dsh-artifact-workbench@0.16.0`（或本地目录）。
 3. 安装后无需重启；打开一个 `.pptx` 文档 tab 验证工作台出现。
 
 ### 方式 B：`plugin_manager` 工具
@@ -51,7 +51,7 @@ Artifact Workbench 是一个 [DSH（DeepSeek Harness）](https://github.com/deep
 
 ```text
 action: install_bundle
-target: dsh-artifact-workbench@0.15.1      # npm 源；本地开发时填仓库绝对路径
+target: dsh-artifact-workbench@0.16.0      # npm 源；本地开发时填仓库绝对路径
 ```
 
 ### 方式 C：本地 link（开发）
@@ -223,7 +223,7 @@ scripts/check.mjs     语法检查脚本
 
 ## 版本与兼容
 
-- 当前版本 **0.15.1**（见 [CHANGELOG.md](CHANGELOG.md)）。
+- 当前版本 **0.16.0**（见 [CHANGELOG.md](CHANGELOG.md)）。
 - DSH：`>=0.2.0-rc.2 <0.3.0`；宿主 Node `>=22`。
 - 批注侧车 schema：`dsh-artifact-annotation@2`，兼容并自动迁移旧 `dsh-ppt-annotation@1`。
 - 0.15.0 命名迁移：包名/插件 id/renderer key 统一为 `dsh-artifact-workbench`；升级前打开的旧 tab 需要重新打开；`$DSH_HOME/storages/dsh-ppt-workbench` 会自动迁移到新目录；旧环境变量 `PPT_WORKBENCH_*` 仍兼容。详见 [MIGRATION.md](MIGRATION.md)。

@@ -47,14 +47,14 @@ This is a DSH bundle plugin (`dsh.bundle.patch` + client inject). A plain
 ### A. DSH plugin page (recommended)
 
 1. Open the Plugins page in DSH.
-2. Add plugin → install bundle, target `dsh-artifact-workbench@0.15.1` (or a local directory).
+2. Add plugin → install bundle, target `dsh-artifact-workbench@0.16.0` (or a local directory).
 3. No restart required; open a `.pptx` document tab to verify the workbench appears.
 
 ### B. `plugin_manager` tool
 
 ```text
 action: install_bundle
-target: dsh-artifact-workbench@0.15.1      # npm spec; use the absolute path of a local checkout instead
+target: dsh-artifact-workbench@0.16.0      # npm spec; use the absolute path of a local checkout instead
 ```
 
 ### C. Local link (development)
@@ -268,7 +268,7 @@ scripts/check.mjs     syntax check script
 
 ## Version and compatibility
 
-- Current version **0.15.1** (see [CHANGELOG.md](CHANGELOG.md)).
+- Current version **0.16.0** (see [CHANGELOG.md](CHANGELOG.md)).
 - DSH: `>=0.2.0-rc.2 <0.3.0`; host Node `>=22`.
 - Annotation sidecar schema: `dsh-artifact-annotation@2`, automatically migrating the legacy `dsh-ppt-annotation@1`.
 - 0.15.0 rename: package id, plugin id and renderer keys are now `dsh-artifact-workbench`; tabs opened before the upgrade must be reopened. `$DSH_HOME/storages/dsh-ppt-workbench` is migrated automatically, and legacy `PPT_WORKBENCH_*` environment variables are still accepted. See [MIGRATION.md](MIGRATION.md).

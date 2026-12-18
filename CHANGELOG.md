@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — 2026-12-18
+## 0.16.0 — 2026-12-18
 
 **Phase 1A — projection and H5 version guard.** Default Markdown ordered lists
 now start at 1 without resetting explicit `0` starts; projection text,
