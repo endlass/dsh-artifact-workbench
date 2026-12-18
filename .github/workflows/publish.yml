@@ -34,6 +34,8 @@ jobs:
         with:
           node-version: 22
           registry-url: 'https://registry.npmjs.org'
+      - name: Install lockfile dependencies
+        run: npm ci
       - name: Check and smoke tests
         run: |
           npm run check
