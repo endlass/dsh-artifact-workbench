@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.16.1 — 2026-12-24
+
+**DSH 0.4.0-alpha.1 compatibility.** `engines.dsh` now covers
+`>=0.2.0-rc.2 <0.5.0`. The host seams used here (`connection.fetch.register`,
+`sessions.get`, `workingDirectory.get`, `tools.register`, `webServer.register`)
+and the client seams (`documentPreviews.register`, `sidebarRightTabs.register`,
+`sidebarRight.openTab`, `contextMenus.register`, slots) were re-checked against
+the 0.4.0-alpha.1 package tree. Host hot-reloaded the plugin; host smoke test
+passed. No runtime code change was required.
+
 ## 0.16.0 — 2026-12-18
 
 **Phase 1A — projection and H5 version guard.** Default Markdown ordered lists
