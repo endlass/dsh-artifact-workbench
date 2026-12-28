@@ -92,6 +92,6 @@
   },
   "devDependencies": {
     "esbuild": "0.28.2",
-    "markdown-it": "15.1.0"
+    "markdown-it": "15.2.1"
   }
 }
